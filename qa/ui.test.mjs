@@ -1293,6 +1293,15 @@ test('police at home, an order never delivered and an internet service that stop
   assert.ok(texts.some(x => /Art\. 20 \|[\s\S]*a reexecução dos serviços[\s\S]*abatimento proporcional do preço/.test(x)));
 });
 
+test('the penalty line right under a crime description always goes with it, so theft and robbery carry their basic penalties', async t => {
+  // Bateria de 30/11/2026: os trechos de furto x roubo cortavam a linha "Pena - reclusão…" logo depois do caput.
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('Qual é a diferença entre furto e roubo?');
+  const texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 155 \|[\s\S]*coisa alheia móvel:\nPena - reclusão, de 1 \(um\) a 6 \(seis\) anos/.test(x)), texts.map(x => x.slice(0, 160)).join(' / '));
+  assert.ok(texts.some(x => /Art\. 157 \|[\s\S]*impossibilidade de resistência:\nPena - reclusão, de 6 \(seis\) a 10 \(dez\) anos/.test(x)));
+});
+
 test('a retirement question looks up the 2019 reform and never sends the superseded retirement rules', async t => {
   const { api, searches, answers } = routeApp(t);
   await api.submitMessage('Quanto tempo de contribuição preciso para me aposentar pelo INSS?');
