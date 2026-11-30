@@ -10,11 +10,11 @@ const source = readFileSync(new URL('../supabase/functions/ross-ai/index.ts', im
 class MockGeminiError extends Error { constructor(status) { super('google_upstream'); this.status = status; } }
 function server({ token = 'test-provider-value', quotaError = false, processSource = 'escavador', maxBody = '', models = null, writes = false, hedge = false, workerLimit = '', realTimers = false } = {}) {
   let handler, lookups = 0, djenLookups = 0, modelCalls = 0, quotaCalls = 0;
-  const modelsCalled = [], aborted = [], thinkingLevels = [];
+  const modelsCalled = [], aborted = [], thinkingLevels = [], pauses = [];
   const schema = new Proxy(function () {}, { get: () => schema, apply: () => schema });
   const env = { SUPABASE_URL: 'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY: 'mock-service-role', ESCAVADOR_API_TOKEN: token, ROSS_PROCESS_SOURCE: processSource, ROSS_MAX_BODY_BYTES: maxBody, GEMINI_API_KEY: models ? 'test-google-key' : '', ROSS_LIBRARY_WRITES_ENABLED: writes ? 'true' : '', ROSS_HEDGE: hedge ? '' : 'off', ROSS_WORKER_LIMIT_MS: workerLimit };
   const context = {
-    Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } }, z: schema, setTimeout: realTimers ? setTimeout : (fn) => setTimeout(fn, 0), clearTimeout, AbortController,
+    Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } }, z: schema, setTimeout: realTimers ? setTimeout : (fn, ms) => { pauses.push(ms); return setTimeout(fn, 0); }, clearTimeout, AbortController,
     createClient: () => ({ rpc: async () => { quotaCalls++; return quotaError ? { error: { message: 'simulated quota outage' } } : { data: { allowed: true } }; } }),
     generateGemini: async ({ model, timeoutMs, signal, onText, thinkingLevel }) => {
       modelCalls++;
@@ -51,7 +51,7 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
     crypto, TextEncoder, TextDecoder, Response, Request, URL, AbortSignal, ReadableStream, console: { error() {}, warn() {} },
   };
   vm.runInNewContext(stripTypeScriptTypes(source), context);
-  return { rawRequest: request => handler(request), raw: body => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })), request: number => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'process_lookup', number }) })), counts: () => ({ lookups, djenLookups, modelCalls, quotaCalls }), modelsCalled: () => modelsCalled, aborted: () => aborted, thinkingLevels: () => thinkingLevels };
+  return { rawRequest: request => handler(request), raw: body => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })), request: number => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'process_lookup', number }) })), counts: () => ({ lookups, djenLookups, modelCalls, quotaCalls }), modelsCalled: () => modelsCalled, aborted: () => aborted, thinkingLevels: () => thinkingLevels, pauses: () => pauses };
 }
 
 test('the actual process route works independently of Google credentials and never calls the model', async () => {
@@ -122,12 +122,21 @@ test('an oversized body without Content-Length is refused by the bytes actually 
   assert.equal(small.status, 200, 'bodies within the limit still work');
 });
 
-test('a transient model failure is retried and then handed to the fallback model, flagged in the response', async () => {
+test('a transient model failure starts the fallback at once, and its answer is flagged in the response', async () => {
   const s = server({ models: { 'gemini-3.1-flash-lite': 503, 'gemini-3.5-flash': { terms: ['vício'], laws: [] } } });
   const response = await s.raw({ op: 'prepare', question: 'celular com defeito', catalog: [] });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).fallback, true);
-  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash']);
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash'], 'once the fallback answers, the light model is not tried again');
+});
+
+test('an overloaded light model is tried again after pauses of 1, 2 and 4 s and answers when Google recovers', async () => {
+  const s = server({ models: { 'gemini-3.1-flash-lite': [503, 503, 503, { kind: 'answer' }], 'gemini-3.5-flash': 429 } });
+  const response = await s.raw({ op: 'answer', question: 'pergunta', excerpts: [], history: [], attachments: [] });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).fallback, false, 'the answer came from the light model');
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(s.pauses(), [1_000, 2_000, 4_000]);
 });
 
 test('a model that times out is not retried on the same model, and a non-transient error is not retried at all', async () => {
@@ -139,10 +148,13 @@ test('a model that times out is not retried on the same model, and a non-transie
   const bad = await rejected.raw({ op: 'prepare', question: 'pergunta', catalog: [] });
   assert.equal(bad.status, 502);
   assert.deepEqual(rejected.modelsCalled(), ['gemini-3.1-flash-lite']);
+  // A preparação só insiste por 6 s (o app espera 8 s por ela): pausas de 1, 2 e 4 s; a de 8 s já passaria do prazo.
   const down = server({ models: { 'gemini-3.1-flash-lite': 503, 'gemini-3.5-flash': 503 } });
   const unavailable = await down.raw({ op: 'prepare', question: 'pergunta', catalog: [] });
   assert.equal(unavailable.status, 502); assert.deepEqual(await unavailable.json(), { error: 'upstream', status: 503 });
-  assert.equal(down.modelsCalled().length, 4);
+  assert.equal(down.modelsCalled().filter(m => m === 'gemini-3.1-flash-lite').length, 4);
+  assert.equal(down.modelsCalled().filter(m => m === 'gemini-3.5-flash').length, 4);
+  assert.ok(down.pauses().every(ms => ms <= 4_000), 'no pause that would end after the preparation window');
 });
 
 test('a healthy primary model is used once and the response is not flagged as a fallback', async () => {

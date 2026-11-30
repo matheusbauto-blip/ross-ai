@@ -53,11 +53,15 @@ const HELPER_THINKING = thinking("ROSS_HELPER_THINKING");
    passa a ser o primeiro tentado neste servidor (o recusado fica como última opção). */
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const rateLimitedUntil = new Map<string, number>();
+/* retryForMs: por quanto tempo um modelo sobrecarregado (503) é tentado de novo, com pausas de 1, 2, 4 e 8 s. Em
+   30/11 o Google recusava por alguns segundos e voltava logo; antes o servidor desistia em 5 a 10 s. A preparação
+   tem pouco tempo porque o app só espera 8 s por ela. */
+const RETRY_PAUSES_MS = [1_000, 2_000, 4_000, 8_000];
 const BUDGET = {
-  prepare: { perCallMs: 15_000, totalMs: 25_000, hedgeAfterMs: 5_000, minRemainingMs: 15_000 },
+  prepare: { perCallMs: 15_000, totalMs: 25_000, hedgeAfterMs: 5_000, minRemainingMs: 15_000, retryForMs: 6_000 },
   // O modelo leve costuma começar a escrever em 1 a 9 s; sem texto em 12 s, o reserva começa junto.
-  answer: { perCallMs: 90_000, totalMs: 120_000, hedgeAfterMs: 12_000, minRemainingMs: 45_000 },
-  letter: { perCallMs: 60_000, totalMs: 90_000, hedgeAfterMs: 20_000, minRemainingMs: 30_000 },
+  answer: { perCallMs: 90_000, totalMs: 120_000, hedgeAfterMs: 12_000, minRemainingMs: 45_000, retryForMs: 30_000 },
+  letter: { perCallMs: 60_000, totalMs: 90_000, hedgeAfterMs: 20_000, minRemainingMs: 30_000, retryForMs: 30_000 },
 };
 const IP_LIMIT = Number(Deno.env.get("ROSS_IP_DAILY_LIMIT") ?? "40");
 const GLOBAL_LIMIT = Number(Deno.env.get("ROSS_GLOBAL_DAILY_LIMIT") ?? "1000");
@@ -300,21 +304,24 @@ function systemPrompt(lang: string, grounded: boolean) {
   ].join("\n\n");
 }
 
-/* Tenta os modelos dentro de um prazo total que cabe no tempo de vida restante do servidor: uma nova tentativa por
-   modelo em falhas passageiras (não depois de tempo esgotado); o alternativo começa quando o principal falha ou, com
-   o paralelo ligado, quando ele passa de hedgeAfterMs. A chamada que perde é cancelada. Só status e tempo vão para o
+/* Tenta os modelos dentro de um prazo total que cabe no tempo de vida restante do servidor: em falhas passageiras
+   (não depois de tempo esgotado), cada modelo é tentado de novo com pausas crescentes, por até retryForMs; o
+   alternativo começa junto na primeira falha passageira do principal ou, com o paralelo ligado, quando o principal
+   passa de hedgeAfterMs sem escrever. A chamada que perde é cancelada. Só status e tempo vão para o
    registro, nunca o conteúdo. Com onText (resposta em partes), vale o primeiro modelo que começar a escrever: os outros
    são cancelados e, se ele falhar depois disso, não há nova tentativa (o texto já foi enviado). */
 type GenerateOptions = { system: string; parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>; schema: unknown; maxTokens: number; thinkingLevel?: string };
-type Budget = { perCallMs: number; totalMs: number; hedgeAfterMs: number; minRemainingMs: number };
+type Budget = { perCallMs: number; totalMs: number; hedgeAfterMs: number; minRemainingMs: number; retryForMs: number };
 async function generate(models: string[], options: GenerateOptions, apiKey: string, budget: Budget, onText?: (text: string) => void) {
-  const deadline = Date.now() + Math.min(budget.totalMs, workerRemaining() - 5_000);
+  const begun = Date.now();
+  const deadline = begun + Math.min(budget.totalMs, workerRemaining() - 5_000);
   const preferred = models[0];
   const unique = models.filter((model, index) => model && models.indexOf(model) === index);
   const limited = (model: string) => (rateLimitedUntil.get(model) ?? 0) > Date.now();
   const list = unique.filter((model) => !limited(model)).concat(unique.filter(limited));
   const controllers = list.map(() => new AbortController());
   let committed = -1, timer: ReturnType<typeof setTimeout> | null = null;
+  let startBackup = () => {}; // na primeira falha passageira, o reserva começa junto em vez de esperar hedgeAfterMs
   const startedAt: number[] = [];
   const commit = (index: number) => {
     committed = index; if (timer) clearTimeout(timer);
@@ -325,9 +332,9 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
   const textFor = (index: number) => onText ? { onText: (text: string) => { if (committed === -1) commit(index); if (committed === index) onText(text); } } : {};
   async function attemptModel(index: number) {
     const model = list[index]; let last: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt <= RETRY_PAUSES_MS.length; attempt++) {
       const remaining = deadline - Date.now();
-      if (remaining < 3_000) break;
+      if (remaining < 3_000 || controllers[index].signal.aborted) break;
       const started = Date.now();
       startedAt[index] = started;
       try {
@@ -340,7 +347,10 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
         console.warn("gemini", model, controllers[index].signal.aborted ? "superado" : e instanceof GeminiError ? e.status : "erro", Date.now() - started);
         if (e instanceof GeminiError && e.status === 429) { rateLimitedUntil.set(model, Date.now() + RATE_LIMIT_COOLDOWN_MS); throw e; }
         if (committed === index || !(e instanceof GeminiError) || !TRANSIENT_STATUS.has(e.status) || e.status === 504) throw e;
-        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        startBackup();
+        const pause = RETRY_PAUSES_MS[attempt];
+        if (pause === undefined || Date.now() + pause - begun > budget.retryForMs || deadline - Date.now() - pause < 3_000) throw e;
+        await new Promise((resolve) => setTimeout(resolve, pause));
       }
     }
     throw last ?? new GeminiError(504);
@@ -362,6 +372,7 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
         else if (pending === 0) finish(() => reject(lastError ?? new GeminiError(504)));
       });
     };
+    startBackup = () => { if (next === 1) startNext(); };
     startNext();
     if (HEDGE_ENABLED && list.length > 1) timer = setTimeout(startNext, budget.hedgeAfterMs);
   });
