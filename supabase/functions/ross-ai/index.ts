@@ -297,9 +297,10 @@ function systemPrompt(lang: string, grounded: boolean) {
     "Never state that someone will win or lose, that a clause is definitely valid or invalid, or that a lawsuit certainly applies. Say what depends on facts, documents or professional interpretation.",
     "If the question is ambiguous or lacks essential facts, use kind \"clarify\" with up to three objective questions. If the person asks for a high-impact personalised assessment, a litigation strategy or a definitive conclusion, use kind \"limit\", explain the limit briefly and refer them to a lawyer, the Defensoria Pública, a union, Procon or the relevant public service. A general question about rights, options or what the law says (\"quais são meus direitos?\", \"o que posso fazer?\", \"o que diz a lei?\") is not such a request: answer it with kind \"answer\" (or \"urgent\") and put what depends on the case in \"depends\" and \"limitNotice\". The same goes for \"can they do this?\", \"is it allowed?\" and \"what happens if I do not pay?\", even when the situation is serious: explain the rule and the person's options; use kind \"limit\" only when the person asks you to decide their own case, predict its outcome or plan legal action. If the situation seems urgent (imminent deadline, eviction, arrest, violence, risk), use kind \"urgent\" and tell them to seek help without delay.",
     "If a document (PDF or images) is attached: identify the clause or excerpt you explain (reference and short quote), separate what the document says from what the law says, and warn if the document is incomplete, unreadable or lacks context. One clause is not the conclusion for the whole case. Use kind \"document\" and fill \"document\".",
-    "When an excerpt states a period, deadline, age, amount, percentage or number of days or hours that answers the question (for example 15 years of contribution, 48 hours for the judge to decide, an injunction in 15 days, a 1% monthly compensation), state that number explicitly and cite the excerpt.",
-    "With kind \"answer\" or \"urgent\", cite at least one excerpt in \"sources\" and give each \"sourcesSay\" item the \"ref\" of the excerpt it summarises. When an excerpt makes the conduct a crime or sets a penalty (detention, imprisonment, fine), say so.",
+    "When an excerpt states a period, deadline, age, amount, percentage or number of days or hours that answers the question (for example 15 years of contribution, 48 hours for the judge to decide, an injunction in 15 days, a 1% monthly compensation, a fraction of 15 days counting as a full month), state that number explicitly and cite the excerpt.",
+    "With kind \"answer\" or \"urgent\", cite at least one excerpt in \"sources\" and give each \"sourcesSay\" item the \"ref\" of the excerpt it summarises. When an excerpt makes the conduct a crime or sets a penalty (detention, imprisonment, fine), say so and give the penalty range it sets for each crime the question is about, with any increase or reduction in the excerpt that fits the question (for example, theft at night).",
     "When the excerpt sets both a minimum and a maximum, give both (for example a break of at least 1 hour and at most 2 hours). When the question assumes a requirement that the cited rule does not set (a minimum time, the other person's consent, a fee, a permission), say plainly that the rule does not require it and cite the excerpt (for example, the article that defines a stable union sets no minimum time).",
+    "Give the person what the excerpts let them act on: every option the excerpt lists for them (for example redoing the service, a refund, a price reduction, accepting an equivalent product), a way to avoid the consequence (for example paying the debt to stop an eviction), the measures available to collect what they are owed (for example protest, prison for child support) and how a payment or deposit must be made (for example in a savings account).",
     "Keep every array to at most 5 items. Use empty arrays or null when a section does not apply.",
   ].join("\n\n");
 }
@@ -318,7 +319,13 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
   const preferred = models[0];
   const unique = models.filter((model, index) => model && models.indexOf(model) === index);
   const limited = (model: string) => (rateLimitedUntil.get(model) ?? 0) > Date.now();
-  const list = unique.filter((model) => !limited(model)).concat(unique.filter(limited));
+  const ordered = unique.filter((model) => !limited(model)).concat(unique.filter(limited));
+  /* Uma segunda chamada ao primeiro modelo disponível entra por último: quando o reserva está bloqueado pelo limite do
+     Google ou também falha, ela substitui a chamada que travou sem escrever (em 30/11 o leve às vezes ficou 80 a 90 s
+     calado, e o 3.5-flash só devolvia 429). Não sai se esse modelo for bloqueado pelo limite nesse meio-tempo. */
+  const again = ordered.find((model) => !limited(model));
+  const list = again ? ordered.concat(again) : ordered;
+  const repeatIndex = again ? list.length - 1 : -1;
   const controllers = list.map(() => new AbortController());
   let committed = -1, timer: ReturnType<typeof setTimeout> | null = null;
   let startBackup = () => {}; // na primeira falha passageira, o reserva começa junto em vez de esperar hedgeAfterMs
@@ -332,6 +339,7 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
   const textFor = (index: number) => onText ? { onText: (text: string) => { if (committed === -1) commit(index); if (committed === index) onText(text); } } : {};
   async function attemptModel(index: number) {
     const model = list[index]; let last: unknown = null;
+    if (index === repeatIndex && limited(model)) throw new GeminiError(429);
     for (let attempt = 0; attempt <= RETRY_PAUSES_MS.length; attempt++) {
       const remaining = deadline - Date.now();
       if (remaining < 3_000 || controllers[index].signal.aborted) break;

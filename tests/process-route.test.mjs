@@ -21,7 +21,8 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
       if (!models) throw new Error('process requests must not call the model');
       modelsCalled.push(model); thinkingLevels.push(thinkingLevel);
       assert.ok(timeoutMs > 0 && timeoutMs <= 90_000, 'per-call timeout must be bounded');
-      const behaviour = models[model];
+      // Uma lista dá o comportamento de cada chamada, na ordem: número (erro), { stream }, { delay } ou dados.
+      const behaviour = Array.isArray(models[model]) ? models[model].shift() : models[model];
       // { stream: [...pieces], data | fail }: writes the pieces through onText, then answers or fails.
       if (behaviour && typeof behaviour === 'object' && !Array.isArray(behaviour) && 'stream' in behaviour) {
         for (const piece of behaviour.stream) { await new Promise(resolve => setTimeout(resolve, 0)); if (onText) onText(piece); }
@@ -37,7 +38,6 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
         });
       }
       if (typeof behaviour === 'number') throw new MockGeminiError(behaviour);
-      if (Array.isArray(behaviour)) { const next = behaviour.shift(); if (typeof next === 'number') throw new MockGeminiError(next); return { data: next, model }; }
       return { data: behaviour, model };
     },
     lookupProcess: async input => { lookups++; assert.equal(input.number, '00008323520184013202'); assert.equal(input.apiKey, token); return { process: { number: input.number }, movements: [] }; },
@@ -135,8 +135,20 @@ test('an overloaded light model is tried again after pauses of 1, 2 and 4 s and 
   const response = await s.raw({ op: 'answer', question: 'pergunta', excerpts: [], history: [], attachments: [] });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).fallback, false, 'the answer came from the light model');
-  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
-  assert.deepEqual(s.pauses(), [1_000, 2_000, 4_000]);
+  // O reserva recusado (429) põe uma segunda chamada ao leve em paralelo; as duas insistem com as pausas da lista.
+  assert.equal(s.modelsCalled().filter(m => m === 'gemini-3.1-flash-lite').length, 4);
+  assert.equal(s.modelsCalled().filter(m => m === 'gemini-3.5-flash').length, 1);
+  assert.ok(s.pauses().length && s.pauses().every(ms => [1_000, 2_000, 4_000, 8_000].includes(ms)));
+});
+
+test('a light model that stays silent is overtaken by a second call to it when the backup is refused for its limit', async () => {
+  const s = server({ hedge: true, realTimers: true, models: { 'gemini-3.1-flash-lite': [{ delay: 20_000, data: { terms: ['travado'], laws: [] } }, { delay: 10, data: { terms: ['segunda'], laws: [] } }], 'gemini-3.5-flash': 429 } });
+  const started = Date.now();
+  const body = await (await s.raw({ op: 'prepare', question: 'pergunta', catalog: [] })).json();
+  assert.equal(body.fallback, false, 'the second call is still the light model');
+  assert.ok(Date.now() - started < 12_000, 'the answer comes from the second call soon after the parallel start (5 s), not from the silent one at 20 s');
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(s.aborted(), ['gemini-3.1-flash-lite']);
 });
 
 test('a model that times out is not retried on the same model, and a non-transient error is not retried at all', async () => {
@@ -152,7 +164,9 @@ test('a model that times out is not retried on the same model, and a non-transie
   const down = server({ models: { 'gemini-3.1-flash-lite': 503, 'gemini-3.5-flash': 503 } });
   const unavailable = await down.raw({ op: 'prepare', question: 'pergunta', catalog: [] });
   assert.equal(unavailable.status, 502); assert.deepEqual(await unavailable.json(), { error: 'upstream', status: 503 });
-  assert.equal(down.modelsCalled().filter(m => m === 'gemini-3.1-flash-lite').length, 4);
+  // No teste o relógio não anda: cada chamada usa todas as pausas que cabem em 6 s (1, 2 e 4 s). O leve tem duas
+  // chamadas (a segunda entra quando o reserva desiste), cada uma com 4 tentativas.
+  assert.equal(down.modelsCalled().filter(m => m === 'gemini-3.1-flash-lite').length, 8);
   assert.equal(down.modelsCalled().filter(m => m === 'gemini-3.5-flash').length, 4);
   assert.ok(down.pauses().every(ms => ms <= 4_000), 'no pause that would end after the preparation window');
 });
@@ -295,4 +309,14 @@ test('the answer instructions require a citation, mention crimes and keep "can t
   assert.match(source, /cite at least one excerpt in \\"sources\\"/);
   assert.match(source, /makes the conduct a crime or sets a penalty/);
   assert.match(source, /use kind \\"limit\\" only when the person asks you to decide their own case/);
+});
+
+test('the answer instructions ask for each penalty range and for every option, way out and payment rule the excerpts give', () => {
+  // Bateria completa de 30/11/2026 (tarde): furto x roubo sem as penas, furto sem o aumento à noite, despejo sem o
+  // pagamento que evita a rescisão, caução sem a poupança, compra não entregue sem "aceitar outro equivalente",
+  // internet sem "refazer o serviço", pensão atrasada sem o protesto e 13º sem a regra dos 15 dias.
+  assert.match(source, /give the penalty range it sets for each crime the question is about/);
+  assert.match(source, /every option the excerpt lists for them/);
+  assert.match(source, /a way to avoid the consequence \(for example paying the debt to stop an eviction\)/);
+  assert.match(source, /a fraction of 15 days counting as a full month/);
 });

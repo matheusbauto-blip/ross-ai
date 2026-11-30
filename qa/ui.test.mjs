@@ -1277,6 +1277,22 @@ test('a survivor-pension question sends the 90-day rule and the dependants; a me
   assert.ok(texts.some(x => /Art\. 19-M \|[\s\S]*protocolo clínico/.test(x)));
 });
 
+test('police at home, an order never delivered and an internet service that stopped each get the article with the person\'s options', async t => {
+  // Bateria completa de 30/11/2026: "casa" levava à Lei do Inquilinato (resposta sem fonte), e os arts. 35 e 20 do CDC
+  // não chegavam ao modelo.
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('A polícia pode entrar na minha casa sem mandado?');
+  let texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 5 \|[\s\S]*a casa é asilo inviolável[\s\S]*flagrante delito ou desastre/.test(x)));
+  assert.ok(!texts.some(x => /8\.245/.test(x)), 'not the tenancy law');
+  await api.submitMessage('Comprei um produto pela internet e ele nunca foi entregue. Quais são os meus direitos?');
+  texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 35 \|[\s\S]*aceitar outro produto ou prestação de serviço equivalente/.test(x)));
+  await api.submitMessage('A internet que eu contratei está sem funcionar há uma semana. O que posso exigir da operadora?');
+  texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 20 \|[\s\S]*a reexecução dos serviços[\s\S]*abatimento proporcional do preço/.test(x)));
+});
+
 test('a retirement question looks up the 2019 reform and never sends the superseded retirement rules', async t => {
   const { api, searches, answers } = routeApp(t);
   await api.submitMessage('Quanto tempo de contribuição preciso para me aposentar pelo INSS?');

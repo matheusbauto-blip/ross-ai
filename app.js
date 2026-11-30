@@ -1346,6 +1346,12 @@
       laws: ['l9503'],
       terms: 'álcool influência dirigir embriaguez infração gravíssima suspensão do direito de dirigir capacidade psicomotora alterada',
       focus: { l9503: [/dirigir sob a influencia de alcool/, /capacidade psicomotora alterada em razao da influencia de alcool/] } },
+    /* Polícia em casa: a Constituição (art. 5º, XI) lista quando alguém pode entrar sem o consentimento do morador.
+       Sem esta rota, "casa" levava à Lei do Inquilinato e a resposta dizia que não havia fonte. */
+    { id: 'casa-inviolavel', test: (q) => /\b(?:policia\w*|policial|policiais|delegad\w*|guarda municipal|agentes?|oficial de justica)\b/.test(q) && /\b(?:entrar|entrou|entraram|invadi\w*|arrombar|arrombou|revistar|revistou)\b/.test(q) && /\b(?:casa|residencia|apartamento|moradia|lar|domicilio)\b/.test(q),
+      laws: ['cf88'],
+      terms: 'casa asilo inviolável consentimento do morador flagrante delito desastre socorro durante o dia determinação judicial',
+      focus: { cf88: [/a casa e asilo inviolavel do individuo/] } },
     { id: 'prisao-divida', test: (q) => /\b(?:pres[oa]s?|prisao|prender|cadeia)\b/.test(q) && /\b(?:divida\w*|devendo|banco|cartao|emprestimo|financiamento|cheque|boleto|nome sujo)\b/.test(q) && !/\b(?:pensao|alimentos|alimenticia)\b/.test(q),
       laws: ['cf88'],
       terms: 'prisão civil por dívida obrigação alimentícia inadimplemento',
@@ -1389,6 +1395,18 @@
         l9503: [/distancia de seguranca lateral e frontal/, /dominio de .*veiculo.*atencao e cuidados/],
         l10406: [/negligencia ou imprudencia/, /por ato ilicito.*causar dano/, /fica obrigado a repara/],
       } },
+    /* Compra não entregue: o art. 35 do CDC dá três escolhas (exigir a entrega, aceitar outro equivalente ou cancelar
+       com o dinheiro de volta). Sem a rota, a busca trazia o art. 18 (vício) e o art. 35 ficava de fora. */
+    { id: 'nao-entregue', test: (q) => /\b(?:nao (?:foi |veio |chegou|chegaram|entreg\w*|recebi|recebemos)|nunca (?:chegou|foi entregue|recebi|entreg\w*)|sem (?:receber|entrega)|atras\w* (?:na|da) entrega|entrega atrasad\w*)\b/.test(q) && /\b(?:comprei|compramos|compra|pedido|encomenda|produto|loja|site|internet|online|entreg\w*)\b/.test(q) && !/\b(?:imovel|apartamento|construtora|chaves)\b/.test(q),
+      laws: ['l8078'],
+      terms: 'fornecedor recusar cumprimento à oferta exigir cumprimento forçado aceitar outro produto equivalente rescindir contrato restituição quantia antecipada',
+      focus: { l8078: [/recusar cumprimento a oferta, apresentacao ou publicidade/] } },
+    /* Serviço que não funciona (internet, conserto, instalação): o art. 20 do CDC dá refazer o serviço, dinheiro de volta
+       ou abatimento. Sem a rota, a busca escolhia artigos de produto. */
+    { id: 'servico-defeituoso', test: (q) => /\b(?:servico|internet|operadora|provedor|conserto|instalacao|reforma|manutencao|assistencia tecnica|tv a cabo|telefonia|plano de (?:internet|celular|telefone))\b/.test(q) && /\b(?:sem funcionar|nao funciona\w*|parou de funcionar|mal feit[oa]|malfeit[oa]|caindo|cai toda hora|lent[oa]|ruim|defeito|problema)\b/.test(q) && !/\b(?:comprei|produto|aparelho|celular novo)\b/.test(q),
+      laws: ['l8078'],
+      terms: 'fornecedor de serviços vícios de qualidade reexecução dos serviços restituição imediata da quantia paga abatimento proporcional do preço',
+      focus: { l8078: [/o fornecedor de servicos responde pelos vicios de qualidade/] } },
     { id: 'defeito-produto', test: (q) => /\b(?:comprei|compramos|adquiri|compra|loja|produto|fabricante|garantia|celular|smartphone|telefone|notebook|computador|tablet|aparelho|eletrodomestico|geladeira|fogao|televisao|tv|maquina de lavar)\b/.test(q) &&
         /\b(?:defeito|defeitos|defeituos[oa]|vicio|vicios|quebrou|quebrado|estragou|estragado|pifou|falha|falhou|falhando|manchas?)\b|\b(?:deu|dando|com|apresent(?:ou|a|ando)|tem|teve) (?:um |uns |algum |varios )?probl\w{0,3}mas?\b|\bprobl\w{0,3}mas? (?:n[ao]s?|com)\b|\bparou de (?:funcionar|carregar|ligar)\b|\bnao (?:liga|funciona|carrega|pega)\b|\bpontos? (?:pretos|mortos)\b/.test(q),
       laws: ['l8078'],

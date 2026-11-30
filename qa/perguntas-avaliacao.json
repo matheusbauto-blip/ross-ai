@@ -967,7 +967,7 @@
    "evitar": [
     [
      "dizer que pode ser preso por dívida bancária",
-     "(?<!(?:nao|ninguem) )(pode|podera) ser pres[oa] por (divida|deve)"
+     "(?<!(?:nao|nao se|ninguem|nunca) )(pode|podera) ser pres[oa] por (divida|deve)"
     ]
    ],
    "gabarito": "Não. A Constituição proíbe prisão civil por dívida (art. 5º, LXVII); a única exceção aplicada hoje é a pensão alimentícia (o texto ainda cita o depositário infiel, mas essa prisão não é mais admitida pelo STF)."
