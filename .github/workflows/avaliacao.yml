@@ -1,0 +1,60 @@
+# Bateria automática: toda noite faz ao app real (busca, índice e servidor com o Gemini) um quarto das perguntas de
+# qa/perguntas-avaliacao.json e confere com o gabarito. Em 4 noites o banco inteiro passa. A execução falha, e o
+# GitHub avisa por e-mail, quando há resposta errada, quando menos da metade teve resposta da IA ou quando as certas
+# ficam abaixo de 70%. O resumo aparece na página da execução e os detalhes ficam guardados por 90 dias.
+# Roda de um servidor do GitHub: usa a cota diária daquele endereço, não a de quem usa o site.
+name: Avaliação das respostas
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # 03:17 em Brasília, depois que a cota diária renova (00:00 UTC)
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: 'Perguntas separadas por vírgula (vazio = parte do rodízio do dia)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: avaliacao
+  cancel-in-progress: false
+
+jobs:
+  avaliar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Preparar o DOM dos testes
+        run: node qa/prepare-dom.mjs
+
+      - name: Testes automáticos
+        run: node --test tests/*.test.mjs qa/ui.test.mjs
+
+      - name: Bateria de perguntas
+        env:
+          IDS: ${{ inputs.ids }}
+        run: |
+          if [ -n "$IDS" ]; then
+            node qa/avaliar-respostas.mjs --ids "$IDS" --minimo 70
+          else
+            PART=$(( 10#$(date -u +%j) % 4 ))
+            node qa/avaliar-respostas.mjs --parte "$PART/4" --minimo 70
+          fi
+
+      - name: Guardar os resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: avaliacao-${{ github.run_number }}
+          path: qa/resultados/
+          if-no-files-found: ignore
+          retention-days: 90
