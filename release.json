@@ -1,10 +1,10 @@
 {
-  "version": "c469819481e4",
+  "version": "6405fffbd45f",
   "files": [
     {
       "path": "index.html",
       "bytes": 1941,
-      "sha256": "6a63c169ece8e0db594fb2cec3bc6765e24d723884fff68e62d007a5f9ee4c28"
+      "sha256": "0681fe1ad33aae951131b2c4443e559e35445ad6c54f44b4a8b8db4c2c713dbd"
     },
     {
       "path": "styles.css",
@@ -33,8 +33,8 @@
     },
     {
       "path": "app.js",
-      "bytes": 216664,
-      "sha256": "08487270add46228751f8b60e8b74151475f7468bb44c9a9bcf5362531924fee"
+      "bytes": 217001,
+      "sha256": "eca1e872074886d3bd5fc4a32b504e8c3ca6df14dd01bfdbb183ca6ee6981601"
     },
     {
       "path": "data/catalog.json",

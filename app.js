@@ -1498,6 +1498,9 @@
       let extra = 0; for (let j = i; j > 0 && !keep.has(j); j = parentOf(j)) extra += lines[j].length + 1;
       if (size + extra <= limit) add(i);
     }
+    // A pena de um crime vem na linha logo abaixo do texto que o descreve ("Pena - reclusão…"): entra sempre junto.
+    // Na bateria de 30/11, furto x roubo ia sem as penas básicas porque essa linha ficava de fora.
+    for (const i of Array.from(keep)) if (i + 1 < lines.length && /^pena\b/.test(normed[i + 1].trim())) add(i + 1);
     const order = Array.from(keep).sort((x, y) => x - y);
     let out = '', last = -1;
     for (const i of order) { if (out && i - last > 1) out += '\n[…]'; out += (out ? '\n' : '') + lines[i]; last = i; }
