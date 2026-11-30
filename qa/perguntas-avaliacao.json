@@ -1467,7 +1467,7 @@
     ],
     [
      "não há tempo mínimo na lei",
-     "(nao (ha|existe|exige|tem|precisa|define|fixa)\\w*.{0,40}(prazo|tempo)( minimo)?)|(independente(mente)? do tempo)|(sem (prazo|tempo) minimo)"
+     "(nao (ha|existe|exige|tem|precisa|define|fixa)\\w*.{0,40}(prazo|tempo)( minimo)?)|(independente(mente)? do tempo)|(sem (prazo|tempo) minimo)|((apenas|so|somente|unicamente) (pelo|por) (o )?tempo)|(nao depende (apenas |so )?do tempo)|(tempo (de convivencia )?(sozinho|por si so))"
     ]
    ],
    "evitar": [
