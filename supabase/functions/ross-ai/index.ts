@@ -10,9 +10,9 @@
    Segredos (Supabase → Edge Functions → Secrets):
      GEMINI_API_KEY           chave Google (ou GOOGLE_API_KEY; pode vir do Vault)
      ROSS_ALLOWED_ORIGINS     opcional, lista separada por vírgula (padrão: GitHub Pages do projeto e localhost)
-     ROSS_ANSWER_MODEL        opcional (padrão gemini-3.5-flash)
+     ROSS_ANSWER_MODEL        opcional (padrão gemini-3.1-flash-lite)
      ROSS_HELPER_MODEL        opcional (padrão gemini-3.1-flash-lite)
-     ROSS_ANSWER_FALLBACK_MODEL / ROSS_HELPER_FALLBACK_MODEL  opcionais (padrão: um usa o outro)
+     ROSS_ANSWER_FALLBACK_MODEL / ROSS_HELPER_FALLBACK_MODEL  opcionais (padrão gemini-3.5-flash)
      ROSS_WORKER_LIMIT_MS     opcional, tempo de vida do servidor no plano (padrão 150000; planos pagos: 400000)
      ROSS_HEDGE               opcional, "off" desliga o modelo alternativo em paralelo
      ROSS_ANSWER_THINKING / ROSS_HELPER_THINKING  opcionais, nível de raciocínio do modelo (padrão "low"; "off" usa o do modelo)
@@ -29,11 +29,13 @@ import { lookupDjen } from "./djen-provider.mjs";
 import { createRepositoryLibrary, libraryReferences, libraryStats, documentCandidates, readIndexedDocument } from "./repository-library.mjs";
 import { createPublicSources } from "./public-sources.mjs";
 
-const ANSWER_MODEL = Deno.env.get("ROSS_ANSWER_MODEL") ?? "gemini-3.5-flash";
+/* Desde 30/11/2026 o modelo leve responde e explica: nas baterias de avaliação todas as respostas certas vieram dele,
+   o gemini-3.5-flash só devolvia 503 (sobrecarga) e 429, e o leve custa cerca de 1/7. O 3.5-flash fica de reserva. */
+const ANSWER_MODEL = Deno.env.get("ROSS_ANSWER_MODEL") ?? "gemini-3.1-flash-lite";
 const HELPER_MODEL = Deno.env.get("ROSS_HELPER_MODEL") ?? "gemini-3.1-flash-lite";
 // Modelos alternativos usados quando o principal falha de forma passageira (sobrecarga, tempo esgotado).
-const ANSWER_FALLBACK_MODEL = Deno.env.get("ROSS_ANSWER_FALLBACK_MODEL") ?? HELPER_MODEL;
-const HELPER_FALLBACK_MODEL = Deno.env.get("ROSS_HELPER_FALLBACK_MODEL") ?? ANSWER_MODEL;
+const ANSWER_FALLBACK_MODEL = Deno.env.get("ROSS_ANSWER_FALLBACK_MODEL") ?? "gemini-3.5-flash";
+const HELPER_FALLBACK_MODEL = Deno.env.get("ROSS_HELPER_FALLBACK_MODEL") ?? "gemini-3.5-flash";
 const TRANSIENT_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 /* O Supabase encerra cada servidor (worker) depois de 150 s de vida no plano gratuito (400 s nos pagos), mesmo no meio
    de um pedido, e um mesmo servidor atende vários pedidos em sequência. Os prazos das chamadas ao modelo respeitam o
@@ -53,9 +55,8 @@ const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const rateLimitedUntil = new Map<string, number>();
 const BUDGET = {
   prepare: { perCallMs: 15_000, totalMs: 25_000, hedgeAfterMs: 5_000, minRemainingMs: 15_000 },
-  /* Com 12 s, o modelo principal quase sempre perdia para o alternativo (registros de 27/11/2026): ele ainda não tinha
-     escrito nada e o alternativo, mais simples, terminava antes. Com 25 s, o principal tem a chance de responder. */
-  answer: { perCallMs: 90_000, totalMs: 120_000, hedgeAfterMs: 25_000, minRemainingMs: 45_000 },
+  // O modelo leve costuma começar a escrever em 1 a 9 s; sem texto em 12 s, o reserva começa junto.
+  answer: { perCallMs: 90_000, totalMs: 120_000, hedgeAfterMs: 12_000, minRemainingMs: 45_000 },
   letter: { perCallMs: 60_000, totalMs: 90_000, hedgeAfterMs: 20_000, minRemainingMs: 30_000 },
 };
 const IP_LIMIT = Number(Deno.env.get("ROSS_IP_DAILY_LIMIT") ?? "40");

@@ -131,10 +131,10 @@ test('a transient model failure is retried and then handed to the fallback model
 });
 
 test('a model that times out is not retried on the same model, and a non-transient error is not retried at all', async () => {
-  const timedOut = server({ models: { 'gemini-3.5-flash': 504, 'gemini-3.1-flash-lite': { kind: 'answer' } } });
+  const timedOut = server({ models: { 'gemini-3.1-flash-lite': 504, 'gemini-3.5-flash': { kind: 'answer' } } });
   const response = await timedOut.raw({ op: 'answer', question: 'pergunta', excerpts: [], history: [], attachments: [] });
   assert.equal(response.status, 200);
-  assert.deepEqual(timedOut.modelsCalled(), ['gemini-3.5-flash', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(timedOut.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash']);
   const rejected = server({ models: { 'gemini-3.1-flash-lite': 400 } });
   const bad = await rejected.raw({ op: 'prepare', question: 'pergunta', catalog: [] });
   assert.equal(bad.status, 502);
@@ -194,43 +194,43 @@ const answerRequest = { op: 'answer', stream: true, question: 'pergunta', excerp
 async function streamLines(response) { return (await response.text()).trim().split('\n').map(line => JSON.parse(line)); }
 
 test('an answer requested in parts arrives as it is written and ends with the validated result', async () => {
-  const s = server({ models: { 'gemini-3.5-flash': { stream: ['{"kind":"answer","summary":"Vo', 'cê pode desistir."}'], data: {} } } });
+  const s = server({ models: { 'gemini-3.1-flash-lite': { stream: ['{"kind":"answer","summary":"Vo', 'cê pode desistir."}'], data: {} } } });
   const response = await s.raw(answerRequest);
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /application\/x-ndjson/);
   assert.equal(response.headers.get('access-control-allow-origin'), 'https://matheusbauto-blip.github.io');
   const lines = await streamLines(response);
   assert.deepEqual(lines.filter(l => l.t === 'd').map(l => l.x), ['{"kind":"answer","summary":"Vo', 'cê pode desistir."}']);
-  assert.equal(lines.at(-1).t, 'done'); assert.equal(lines.at(-1).model, 'gemini-3.5-flash');
+  assert.equal(lines.at(-1).t, 'done'); assert.equal(lines.at(-1).model, 'gemini-3.1-flash-lite');
   assert.deepEqual(s.thinkingLevels(), ['low'], 'the answer asks for a short reasoning level');
 });
 
 test('a failure before any text keeps the normal HTTP error, and a failure after it ends the stream without a retry', async () => {
-  const before = server({ models: { 'gemini-3.5-flash': 400 } });
+  const before = server({ models: { 'gemini-3.1-flash-lite': 400 } });
   const refused = await before.raw(answerRequest);
   assert.equal(refused.status, 502); assert.deepEqual(await refused.json(), { error: 'upstream', status: 400 });
-  const after = server({ models: { 'gemini-3.5-flash': { stream: ['{"summary":"Vo'], fail: 503 }, 'gemini-3.1-flash-lite': { stream: ['{"x":1}'], data: {} } } });
+  const after = server({ models: { 'gemini-3.1-flash-lite': { stream: ['{"summary":"Vo'], fail: 503 }, 'gemini-3.5-flash': { stream: ['{"x":1}'], data: {} } } });
   const lines = await streamLines(await after.raw(answerRequest));
   assert.deepEqual(lines.map(l => l.t), ['d', 'error']);
   assert.equal(lines[1].error, 'upstream');
-  assert.deepEqual(after.modelsCalled(), ['gemini-3.5-flash'], 'text already sent is never mixed with another model');
+  assert.deepEqual(after.modelsCalled(), ['gemini-3.1-flash-lite'], 'text already sent is never mixed with another model');
 });
 
 test('when the primary model fails before writing, the fallback streams the answer', async () => {
-  const s = server({ models: { 'gemini-3.5-flash': 503, 'gemini-3.1-flash-lite': { stream: ['{"summary":"Ok"}'], data: {} } } });
+  const s = server({ models: { 'gemini-3.1-flash-lite': 503, 'gemini-3.5-flash': { stream: ['{"summary":"Ok"}'], data: {} } } });
   const lines = await streamLines(await s.raw(answerRequest));
   assert.deepEqual(lines.map(l => l.t), ['d', 'done']);
   assert.equal(lines[1].fallback, true);
 });
 
 test('a complaint letter is written only from the cited excerpts, counts against the quota and needs at least one excerpt', async () => {
-  const s = server({ models: { 'gemini-3.5-flash': { suitable: true } } });
+  const s = server({ models: { 'gemini-3.1-flash-lite': { suitable: true } } });
   const response = await s.raw({ op: 'letter', question: 'O motor do carro quebrou um mês depois da compra.', summary: 'Você pode reclamar.', nextSteps: ['Notifique a loja por escrito.'], excerpts: [{ n: 1, name: 'CDC', article: 'Art. 18', excerpt: 'Os fornecedores respondem pelos vícios.' }] });
   assert.equal(response.status, 200);
-  assert.deepEqual(s.modelsCalled(), ['gemini-3.5-flash']);
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite']);
   assert.deepEqual(s.thinkingLevels(), ['low']);
   assert.equal(s.counts().quotaCalls, 1);
-  const empty = server({ models: { 'gemini-3.5-flash': { suitable: true } } });
+  const empty = server({ models: { 'gemini-3.1-flash-lite': { suitable: true } } });
   const refused = await empty.raw({ op: 'letter', question: 'pergunta', excerpts: [{ n: 1, excerpt: '   ' }] });
   assert.deepEqual(await refused.json(), { error: 'no_sources' });
   assert.equal(empty.counts().modelCalls, 0, 'without legal grounds the model is not called');
@@ -253,8 +253,13 @@ test('when Google refuses every model for its usage limit, the app is told the m
   assert.deepEqual(await response.json(), { error: 'upstream_busy' });
 });
 
-test('the main answer model gets 25 s to start writing before the fallback starts in parallel, and the time to the first text is logged', () => {
-  // Com 12 s o principal quase nunca respondia (registros de 27/11/2026); o registro do primeiro texto mede o ajuste.
-  assert.match(source, /answer: \{[^}]*hedgeAfterMs: 25_000/);
+test('answers and letters come from the light model, with the stronger one as the backup after 12 s, and the time to the first text is logged', async () => {
+  // Bateria de 30/11/2026: o gemini-3.5-flash só devolveu 503 e 429; todas as respostas certas vieram do leve.
+  assert.match(source, /answer: \{[^}]*hedgeAfterMs: 12_000/);
   assert.match(source, /console\.warn\("gemini", list\[index\], "escrevendo"/);
+  const s = server({ models: { 'gemini-3.1-flash-lite': { kind: 'answer' } } });
+  const response = await s.raw({ op: 'answer', question: 'pergunta', excerpts: [], history: [], attachments: [] });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).fallback, false, 'the light model is the main one, not a fallback');
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite']);
 });

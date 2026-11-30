@@ -20,7 +20,7 @@ python3 -m http.server 8765
 
 ## Backend (API própria)
 
-A explicação em linguagem simples usa o Google Gemini no site, pela função `supabase/functions/ross-ai/index.ts` (Supabase Edge Function), cujo endereço está em `config.js`. A função recebe a pergunta e os trechos de lei já selecionados pelo app, chama o Gemini (`gemini-3.5-flash` para a resposta, `gemini-3.1-flash-lite` para preparar a busca), valida a saída estruturada e devolve o JSON que a interface renderiza. Ela também aceita imagens e PDFs anexados. Dentro do claude.ai, permanece a capacidade `sample` da conta de quem abre o artifact.
+A explicação em linguagem simples usa o Google Gemini no site, pela função `supabase/functions/ross-ai/index.ts` (Supabase Edge Function), cujo endereço está em `config.js`. A função recebe a pergunta e os trechos de lei já selecionados pelo app, chama o Gemini (`gemini-3.1-flash-lite` para a resposta e para preparar a busca, com `gemini-3.5-flash` de reserva), valida a saída estruturada e devolve o JSON que a interface renderiza. Ela também aceita imagens e PDFs anexados. Dentro do claude.ai, permanece a capacidade `sample` da conta de quem abre o artifact.
 
 Proteções: só aceita chamadas das origens listadas, limita pedidos por IP e por dia (tabela `ross_ai_usage`, migração em `supabase/migrations/`) e não guarda perguntas nem documentos.
 
