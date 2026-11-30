@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { grade, artKey } from '../qa/avaliacao-gabarito.mjs';
+import { grade, artKey, costBRL } from '../qa/avaliacao-gabarito.mjs';
 
 const bank = JSON.parse(readFileSync(new URL('../qa/perguntas-avaliacao.json', import.meta.url), 'utf8')).perguntas;
 const catalog = JSON.parse(readFileSync(new URL('../data/catalog.json', import.meta.url), 'utf8'));
@@ -102,4 +102,13 @@ test('articles with only some items repealed are in force; a caput followed by i
   assert.equal(status(cf, a => a.id === '111'), 'vigente', 'Constitution art. 111 (labour courts)');
   assert.equal(status(cf, a => a.id === 'ADCT-111'), 'revogado', 'ADCT art. 111, repealed by EC 126');
   assert.notEqual(status(mci, a => a.label === 'Art. 8-A'), 'vigente', 'Marco Civil art. 8-A came from a rejected provisional measure');
+});
+
+test('the estimated cost counts thinking as output and prices each model by its own rate', () => {
+  // flash-lite: 5.000 de entrada a US$ 0,25 e 2.500 de saída (2.000 + 500 de raciocínio) a US$ 1,50 por milhão, a R$ 5,80.
+  const lite = costBRL([{ model: 'gemini-3.1-flash-lite', input: 5000, output: 2000, thoughts: 500 }], 5.8);
+  assert.ok(Math.abs(lite.reais - 0.029) < 1e-9); assert.equal(lite.completo, true);
+  const strong = costBRL([{ model: 'gemini-3.5-flash-001', input: 1_000_000, output: 0, thoughts: 0 }], 1);
+  assert.equal(strong.reais, 1.5, 'a model version is priced by its family');
+  assert.equal(costBRL([{ model: 'outro-modelo', input: 10, output: 10 }], 5.8).completo, false, 'an unknown model is flagged, not priced as zero');
 });

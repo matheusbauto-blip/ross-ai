@@ -11,6 +11,20 @@ export function answerText(a) {
   return [a.summary, ...(a.sourcesSay || []).map((s) => s.title + ' ' + s.text), ...(a.depends || []), ...(a.nextSteps || []),
     ...(a.questions || []), ...(a.warnings || []), a.limitNotice ? a.limitNotice.text + ' ' + (a.limitNotice.referrals || []).join(' ') : ''].join('\n');
 }
+/* Custo estimado das chamadas ao Gemini em reais: preços de referência do plano pago (US$ por milhão de tokens, nov/2026,
+   de sites que acompanham preços; confira na página do Google) e câmbio ROSS_USD_BRL (padrão 5,80). O raciocínio
+   interno é cobrado como saída. Nomes mais longos primeiro: "gemini-3.5-flash-lite" não pode cair no preço do 3.5-flash. */
+export const PRICES = [['gemini-3.1-flash-lite', 0.25, 1.5], ['gemini-3.5-flash', 1.5, 9]];
+export function costBRL(calls, usdBrl = Number(process.env.ROSS_USD_BRL) || 5.8) {
+  let known = true;
+  const total = calls.reduce((sum, c) => {
+    const price = PRICES.find(([name]) => String(c.model || '').startsWith(name));
+    if (!price) { known = false; return sum; }
+    return sum + ((c.input || 0) * price[1] + ((c.output || 0) + (c.thoughts || 0)) * price[2]) / 1e6 * usdBrl;
+  }, 0);
+  return { reais: total, completo: known };
+}
+
 // Resposta sem IA: o app mostra só os trechos de lei achados por busca de palavras (aviso "oficial.noAIWarn").
 const NO_AI = /busca de palavras no texto oficial|word search in the official text/;
 export function grade(question, message, seconds) {

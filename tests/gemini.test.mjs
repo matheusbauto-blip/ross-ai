@@ -8,9 +8,9 @@ test('extracts JSON across parts and ignores private thinking', () => {
     candidates: [{ finishReason: 'STOP', content: { parts: [
       { thought: true, text: 'private reasoning' }, { text: '{"terms":' }, { text: '["consumidor"],"laws":[]}' },
     ] } }],
-    usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 30 },
+    usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 30, thoughtsTokenCount: 12 },
   }, 'fallback');
-  assert.deepEqual(result, { data: { terms: ['consumidor'], laws: [] }, model: 'gemini-test', usage: { input: 100, output: 30 } });
+  assert.deepEqual(result, { data: { terms: ['consumidor'], laws: [] }, model: 'gemini-test', usage: { input: 100, output: 30, thoughts: 12 } }, 'thinking tokens are billed as output, so they are reported');
 });
 
 test('does not accept truncated, blocked or invalid JSON as an answer', () => {
@@ -92,7 +92,7 @@ test('streams the written text piece by piece, without private reasoning, and va
     },
   });
   assert.deepEqual(pieces, ['{"summary":"Você ', 'pode desistir."}']);
-  assert.deepEqual(result, { data: { summary: 'Você pode desistir.' }, model: 'gemini-test-001', usage: { input: 10, output: 5 } });
+  assert.deepEqual(result, { data: { summary: 'Você pode desistir.' }, model: 'gemini-test-001', usage: { input: 10, output: 5, thoughts: 0 } });
 });
 
 test('a stream cut in the middle is a timeout, and a truncated stream is not accepted as an answer', async () => {

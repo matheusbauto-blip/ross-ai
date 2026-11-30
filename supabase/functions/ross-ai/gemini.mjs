@@ -22,9 +22,11 @@ export function decodeGemini(response, requestedModel) {
   return {
     data,
     model: response.modelVersion || requestedModel,
+    // O raciocínio interno (thoughts) é cobrado como saída: entra no uso para o custo ser real.
     usage: {
       input: response.usageMetadata?.promptTokenCount ?? 0,
       output: response.usageMetadata?.candidatesTokenCount ?? 0,
+      thoughts: response.usageMetadata?.thoughtsTokenCount ?? 0,
     },
   };
 }

@@ -263,3 +263,16 @@ test('answers and letters come from the light model, with the stronger one as th
   assert.equal((await response.json()).fallback, false, 'the light model is the main one, not a fallback');
   assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite']);
 });
+
+test('the answer instructions ask for the full range a rule sets and to say when a rule does not require what the question assumes', () => {
+  // Bateria de 30/11/2026: "pelo menos 1 hora" sem o máximo de 2 horas; união estável sem dizer que não há tempo mínimo.
+  assert.match(source, /sets both a minimum and a maximum, give both/);
+  assert.match(source, /assumes a requirement that the cited rule does not set/);
+});
+
+test('the search preparation reports its model and token use, for the cost estimate', async () => {
+  const s = server({ models: { 'gemini-3.1-flash-lite': { terms: ['a'], laws: [] } } });
+  const body = await (await s.raw({ op: 'prepare', question: 'pergunta', catalog: [] })).json();
+  assert.equal(body.model, 'gemini-3.1-flash-lite');
+  assert.match(source, /fallback: response\.fallback === true, model: response\.model, usage: response\.usage \};/, 'the usage reported by the model goes back with the terms');
+});

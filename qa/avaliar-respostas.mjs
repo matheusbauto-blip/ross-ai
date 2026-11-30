@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { grade } from './avaliacao-gabarito.mjs';
+import { grade, costBRL } from './avaliacao-gabarito.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (file) => readFileSync(new URL(file, root), 'utf8');
@@ -38,6 +38,19 @@ else if (opt('--area')) selected = bank.filter((q) => q.area.toLowerCase() === o
 else { const from = Math.max(1, Number(opt('--de')) || 1); selected = bank.slice(from - 1, from - 1 + (Number(opt('--limite')) || 12)); }
 if (!selected.length) { console.error('Nenhuma pergunta selecionada.'); process.exit(1); }
 
+/* ---------- uso de tokens: lido de uma cópia das respostas do servidor (preparo e resposta), sem mudar o app ---------- */
+let usageLog = [], usageReads = [];
+async function recordUsage(op, response) {
+  try {
+    const text = await response.text();
+    const lines = /ndjson/.test(response.headers.get('content-type') || '') ? text.trim().split('\n') : [text];
+    for (const line of lines) {
+      let body; try { body = JSON.parse(line); } catch { continue; }
+      if (body && body.usage) usageLog.push({ op, model: body.model || '', ...body.usage });
+    }
+  } catch { /* uso não informado */ }
+}
+
 /* ---------- app real em um DOM simulado; leis locais, servidor e índice reais ---------- */
 function loadApp() {
   const { window, document } = parseHTML(read('index.html'));
@@ -47,7 +60,10 @@ function loadApp() {
   const fetcher = async (url, options) => {
     const local = String(url).match(/(?:^|\/)(data\/(?:laws\/[a-z0-9_-]+|catalog)\.json)/i);
     if (local) return new Response(read(local[1]), { headers: { 'Content-Type': 'application/json' } });
-    return fetch(url, options);
+    const response = await fetch(url, options);
+    const op = options && typeof options.body === 'string' && (options.body.match(/"op":"(prepare|answer)"/) || [])[1];
+    if (op && response.ok) usageReads.push(recordUsage(op, response.clone()));
+    return response;
   };
   const context = vm.createContext({
     window, document, navigator: { language: 'pt-BR', clipboard: { writeText: async () => {} } },
@@ -75,14 +91,18 @@ const results = [];
 console.log(`Avaliando ${selected.length} pergunta(s). Cada uma gasta de 2 a 3 chamadas diárias de IA.\n`);
 for (const question of selected) {
   api.go('home');
+  usageLog = []; usageReads = [];
   const started = Date.now();
   await api.submitMessage(question.pergunta);
+  await Promise.allSettled(usageReads);
   const conv = api.state.conversations.find((c) => c.id === api.state.currentId);
   const message = conv.messages[conv.messages.length - 1];
   const result = grade(question, message, Math.round((Date.now() - started) / 1000));
-  results.push({ ...result, pergunta: question.pergunta, gabarito: question.gabarito, resposta: message.answer || null });
+  const cost = costBRL(usageLog);
+  results.push({ ...result, chamadas: usageLog, custoReais: usageLog.length ? cost.reais : null, pergunta: question.pergunta, gabarito: question.gabarito, resposta: message.answer || null });
   const mark = { certo: '✅', incompleto: '⚠️ ', errado: '❌', erro: '⛔' }[result.nota];
-  console.log(`${mark} ${question.id} (${result.segundos}s${result.pontos !== undefined ? ', ' + result.pontos + '% dos pontos' : ''})${result.modeloAlternativo ? ' [modelo alternativo]' : ''}`);
+  const money = usageLog.length ? ', R$ ' + cost.reais.toFixed(3).replace('.', ',') + (cost.completo ? '' : '+') : '';
+  console.log(`${mark} ${question.id} (${result.segundos}s${result.pontos !== undefined ? ', ' + result.pontos + '% dos pontos' : ''}${money})${result.modeloAlternativo ? ' [modelo alternativo]' : ''}`);
   if (result.faltouPonto && result.faltouPonto.length) console.log('    faltou: ' + result.faltouPonto.join('; '));
   if (result.afirmouIndevido && result.afirmouIndevido.length) console.log('    afirmou indevidamente: ' + result.afirmouIndevido.join('; '));
   if (result.artigosFaltando && result.artigosFaltando.length) console.log('    artigos não citados: ' + result.artigosFaltando.join(', '));
@@ -95,6 +115,14 @@ for (const question of selected) {
 
 const count = (nota) => results.filter((r) => r.nota === nota).length;
 console.log(`\nResultado: ${count('certo')} certas, ${count('incompleto')} incompletas, ${count('errado')} erradas, ${count('erro')} sem resposta (de ${results.length}).`);
+const priced = results.filter((r) => r.custoReais !== null && r.custoReais !== undefined);
+if (priced.length) {
+  const calls = priced.flatMap((r) => r.chamadas);
+  const sum = (key) => calls.reduce((n, c) => n + (c[key] || 0), 0);
+  const total = priced.reduce((n, r) => n + r.custoReais, 0);
+  console.log(`Tokens por pergunta (média de ${priced.length}): entrada ${Math.round(sum('input') / priced.length)}, saída ${Math.round(sum('output') / priced.length)}, raciocínio ${Math.round(sum('thoughts') / priced.length)}.`);
+  console.log(`Custo estimado no plano pago: R$ ${(total / priced.length).toFixed(3).replace('.', ',')} por pergunta (R$ ${total.toFixed(2).replace('.', ',')} no total). Preços de referência; não inclui chamadas canceladas pelo modelo de reserva.`);
+}
 const dir = fileURLToPath(new URL('qa/resultados/', root));
 mkdirSync(dir, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, (c) => (c === 'T' ? '-' : c === ':' ? '' : '-'));

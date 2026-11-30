@@ -294,6 +294,7 @@ function systemPrompt(lang: string, grounded: boolean) {
     "If the question is ambiguous or lacks essential facts, use kind \"clarify\" with up to three objective questions. If the person asks for a high-impact personalised assessment, a litigation strategy or a definitive conclusion, use kind \"limit\", explain the limit briefly and refer them to a lawyer, the Defensoria Pública, a union, Procon or the relevant public service. A general question about rights, options or what the law says (\"quais são meus direitos?\", \"o que posso fazer?\", \"o que diz a lei?\") is not such a request: answer it with kind \"answer\" (or \"urgent\") and put what depends on the case in \"depends\" and \"limitNotice\". If the situation seems urgent (imminent deadline, eviction, arrest, violence, risk), use kind \"urgent\" and tell them to seek help without delay.",
     "If a document (PDF or images) is attached: identify the clause or excerpt you explain (reference and short quote), separate what the document says from what the law says, and warn if the document is incomplete, unreadable or lacks context. One clause is not the conclusion for the whole case. Use kind \"document\" and fill \"document\".",
     "When an excerpt states a period, deadline, age, amount, percentage or number of days or hours that answers the question (for example 15 years of contribution, 48 hours for the judge to decide, an injunction in 15 days, a 1% monthly compensation), state that number explicitly and cite the excerpt.",
+    "When the excerpt sets both a minimum and a maximum, give both (for example a break of at least 1 hour and at most 2 hours). When the question assumes a requirement that the cited rule does not set (a minimum time, the other person's consent, a fee, a permission), say plainly that the rule does not require it and cite the excerpt (for example, the article that defines a stable union sets no minimum time).",
     "Keep every array to at most 5 items. Use empty arrays or null when a section does not apply.",
   ].join("\n\n");
 }
@@ -429,7 +430,7 @@ async function opPrepare(apiKey: string, body: Record<string, unknown>) {
   const parsed = PrepareSchema.safeParse(response.data);
   if (!parsed.success) return { error: "invalid_json" };
   const ids = new Set(arr(body.catalog).map((law: Record<string, unknown>) => str(law.id, 40)));
-  return { terms: parsed.data.terms.slice(0, 8), laws: parsed.data.laws.filter(id => ids.has(id)).slice(0, 3), references: libraryReferences(parsed.data.references, question), fallback: response.fallback === true };
+  return { terms: parsed.data.terms.slice(0, 8), laws: parsed.data.laws.filter(id => ids.has(id)).slice(0, 3), references: libraryReferences(parsed.data.references, question), fallback: response.fallback === true, model: response.model, usage: response.usage };
 }
 
 async function opAnswer(apiKey: string, body: Record<string, unknown>, onText?: (text: string) => void) {
