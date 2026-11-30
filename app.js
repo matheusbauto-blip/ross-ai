@@ -1258,6 +1258,16 @@
       laws: ['l8213', 'del5452'],
       terms: 'salário-maternidade devido à segurada durante cento e vinte dias início entre vinte e oito dias antes do parto e a data de ocorrência deste licença-maternidade',
       focus: { l8213: [/o salario-maternidade e devido a segurada da previdencia social, durante 120/], del5452: [/a empregada gestante tem direito a licenca-maternidade de 120/] } },
+    // Pensão por morte do INSS: dependentes e prazo de 90 dias (180 para filhos menores de 16) para receber desde o óbito.
+    { id: 'pensao-morte', test: (q) => /\bpensao por morte\b/.test(q) || (/\b(?:morreu|faleceu|falecimento|obito|viuv[oa])\b/.test(q) && /\b(?:pensao|inss|beneficio)\b/.test(q)),
+      laws: ['l8213'],
+      terms: 'pensão por morte devida ao conjunto dos dependentes do segurado que falecer data do óbito quando requerida em até noventa dias cento e oitenta dias filhos menores de dezesseis anos cônjuge companheira companheiro',
+      focus: { l8213: [/quando requerida em ate 180 \(cento e oitenta\) dias apos o obito/, /o conjuge, a companheira, o companheiro e o filho nao emancipado/] } },
+    // Remédio pelo SUS: assistência farmacêutica integral, conforme protocolo clínico ou as listas oficiais.
+    { id: 'remedio-sus', test: (q) => /\b(?:remedios?|medicamentos?)\b/.test(q) && /\b(?:sus|posto de saude|farmacia popular|gratis|de graca|gratuit\w*|prefeitura)\b/.test(q),
+      laws: ['l8080'],
+      terms: 'assistência terapêutica integral inclusive farmacêutica dispensação de medicamentos prescrição em conformidade com as diretrizes terapêuticas protocolo clínico relações de medicamentos instituídas pelo gestor federal estadual municipal',
+      focus: { l8080: [/de assistencia terapeutica integral, inclusive farmaceutica/, /dispensacao de medicamentos e produtos de interesse para a saude, cuja prescricao/, /na falta de protocolo clinico ou de diretriz terapeutica, a dispensacao sera realizada/] } },
     { id: 'creche', test: (q) => /\b(?:creches?|pre-escola|pre escola|educacao infantil)\b/.test(q) || (/\bvagas?\b/.test(q) && /\b(?:escolas?|colegio)\b/.test(q)),
       laws: ['cf88', 'l8069', 'l9394'],
       terms: 'dever do Estado educação infantil em creche e pré-escola às crianças até cinco anos de idade atendimento em creche direito público subjetivo',

@@ -1264,6 +1264,19 @@ test('a small-claims question sends both the 20-minimum-wage rule for going with
   assert.ok(texts.some(x => /Art\. 3 \|[\s\S]*quarenta vezes o salário mínimo/.test(x)));
 });
 
+test('a survivor-pension question sends the 90-day rule and the dependants; a medicine question sends the SUS pharmaceutical care rules', async t => {
+  // Bateria de 30/11/2026: sem as rotas, a resposta omitia o prazo de 90 dias e a "assistência farmacêutica integral".
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('Meu marido morreu. Tenho direito à pensão por morte do INSS? Tem prazo para pedir?');
+  let texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 74 \|[\s\S]*90 \(noventa\) dias após o óbito/.test(x)));
+  assert.ok(texts.some(x => /Art\. 16 \|[\s\S]*o cônjuge, a companheira, o companheiro/.test(x)));
+  await api.submitMessage('O SUS é obrigado a me dar de graça o remédio que o médico receitou?');
+  texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 6 \|[\s\S]*assistência terapêutica integral, inclusive farmacêutica/.test(x)));
+  assert.ok(texts.some(x => /Art\. 19-M \|[\s\S]*protocolo clínico/.test(x)));
+});
+
 test('a retirement question looks up the 2019 reform and never sends the superseded retirement rules', async t => {
   const { api, searches, answers } = routeApp(t);
   await api.submitMessage('Quanto tempo de contribuição preciso para me aposentar pelo INSS?');
