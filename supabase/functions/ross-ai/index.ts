@@ -53,8 +53,9 @@ const RATE_LIMIT_COOLDOWN_MS = 60_000;
 const rateLimitedUntil = new Map<string, number>();
 const BUDGET = {
   prepare: { perCallMs: 15_000, totalMs: 25_000, hedgeAfterMs: 5_000, minRemainingMs: 15_000 },
-  // Com raciocínio curto e resposta em partes, o modelo começa a escrever em 3 a 5 s; sem texto em 12 s, o alternativo começa junto.
-  answer: { perCallMs: 90_000, totalMs: 120_000, hedgeAfterMs: 12_000, minRemainingMs: 45_000 },
+  /* Com 12 s, o modelo principal quase sempre perdia para o alternativo (registros de 27/11/2026): ele ainda não tinha
+     escrito nada e o alternativo, mais simples, terminava antes. Com 25 s, o principal tem a chance de responder. */
+  answer: { perCallMs: 90_000, totalMs: 120_000, hedgeAfterMs: 25_000, minRemainingMs: 45_000 },
   letter: { perCallMs: 60_000, totalMs: 90_000, hedgeAfterMs: 20_000, minRemainingMs: 30_000 },
 };
 const IP_LIMIT = Number(Deno.env.get("ROSS_IP_DAILY_LIMIT") ?? "40");
@@ -311,8 +312,11 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
   const list = unique.filter((model) => !limited(model)).concat(unique.filter(limited));
   const controllers = list.map(() => new AbortController());
   let committed = -1, timer: ReturnType<typeof setTimeout> | null = null;
+  const startedAt: number[] = [];
   const commit = (index: number) => {
     committed = index; if (timer) clearTimeout(timer);
+    // Tempo até o primeiro texto do modelo que venceu; serve para ajustar hedgeAfterMs.
+    console.warn("gemini", list[index], "escrevendo", Date.now() - (startedAt[index] ?? Date.now()));
     controllers.forEach((c, i) => { if (i !== index) c.abort(); });
   };
   const textFor = (index: number) => onText ? { onText: (text: string) => { if (committed === -1) commit(index); if (committed === index) onText(text); } } : {};
@@ -322,8 +326,10 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
       const remaining = deadline - Date.now();
       if (remaining < 3_000) break;
       const started = Date.now();
+      startedAt[index] = started;
       try {
         const result = await generateGemini({ apiKey, model, timeoutMs: Math.min(budget.perCallMs, remaining), signal: controllers[index].signal, ...options, ...textFor(index) });
+        console.warn("gemini", model, "ok", Date.now() - started);
         return model !== preferred ? { ...result, fallback: true } : result;
       } catch (e) {
         last = e;

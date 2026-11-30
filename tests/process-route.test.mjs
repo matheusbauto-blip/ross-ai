@@ -252,3 +252,9 @@ test('when Google refuses every model for its usage limit, the app is told the m
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: 'upstream_busy' });
 });
+
+test('the main answer model gets 25 s to start writing before the fallback starts in parallel, and the time to the first text is logged', () => {
+  // Com 12 s o principal quase nunca respondia (registros de 27/11/2026); o registro do primeiro texto mede o ajuste.
+  assert.match(source, /answer: \{[^}]*hedgeAfterMs: 25_000/);
+  assert.match(source, /console\.warn\("gemini", list\[index\], "escrevendo"/);
+});
