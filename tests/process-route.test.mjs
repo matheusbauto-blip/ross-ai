@@ -8,13 +8,14 @@ import { libraryReferences } from '../supabase/functions/ross-ai/repository-libr
 
 const source = readFileSync(new URL('../supabase/functions/ross-ai/index.ts', import.meta.url), 'utf8').replace(/^import .*;\s*$/gm, '');
 class MockGeminiError extends Error { constructor(status) { super('google_upstream'); this.status = status; } }
-function server({ token = 'test-provider-value', quotaError = false, processSource = 'escavador', maxBody = '', models = null, writes = false, hedge = false, workerLimit = '', realTimers = false } = {}) {
+function server({ token = 'test-provider-value', quotaError = false, processSource = 'escavador', maxBody = '', models = null, writes = false, hedge = false, workerLimit = '', realTimers = false, silentFires = false } = {}) {
   let handler, lookups = 0, djenLookups = 0, modelCalls = 0, quotaCalls = 0;
   const modelsCalled = [], aborted = [], thinkingLevels = [], pauses = [];
   const schema = new Proxy(function () {}, { get: () => schema, apply: () => schema });
   const env = { SUPABASE_URL: 'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY: 'mock-service-role', ESCAVADOR_API_TOKEN: token, ROSS_PROCESS_SOURCE: processSource, ROSS_MAX_BODY_BYTES: maxBody, GEMINI_API_KEY: models ? 'test-google-key' : '', ROSS_LIBRARY_WRITES_ENABLED: writes ? 'true' : '', ROSS_HEDGE: hedge ? '' : 'off', ROSS_WORKER_LIMIT_MS: workerLimit };
   const context = {
-    Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } }, z: schema, setTimeout: realTimers ? setTimeout : (fn, ms) => { pauses.push(ms); return setTimeout(fn, 0); }, clearTimeout, AbortController,
+    Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } }, z: schema, // Relógio de teste: pausas correm na hora; o aviso de chamada calada (30 s) só dispara com silentFires.
+    setTimeout: realTimers ? setTimeout : (fn, ms) => { if (ms >= 25_000) return silentFires ? setTimeout(fn, 0) : 0; pauses.push(ms); return setTimeout(fn, 0); }, clearTimeout, AbortController,
     createClient: () => ({ rpc: async () => { quotaCalls++; return quotaError ? { error: { message: 'simulated quota outage' } } : { data: { allowed: true } }; } }),
     generateGemini: async ({ model, timeoutMs, signal, onText, thinkingLevel }) => {
       modelCalls++;
@@ -146,7 +147,8 @@ test('a light model that stays silent is overtaken by a second call to it when t
   const started = Date.now();
   const body = await (await s.raw({ op: 'prepare', question: 'pergunta', catalog: [] })).json();
   assert.equal(body.fallback, false, 'the second call is still the light model');
-  assert.ok(Date.now() - started < 12_000, 'the answer comes from the second call soon after the parallel start (5 s), not from the silent one at 20 s');
+  // Folga para o relógio do Mac, que atrasa processos em segundo plano: abaixo de 19 s, não foi a chamada de 20 s.
+  assert.ok(Date.now() - started < 19_000, 'the answer comes from the second call soon after the parallel start (5 s), not from the silent one at 20 s');
   assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite']);
   assert.deepEqual(s.aborted(), ['gemini-3.1-flash-lite']);
 });
@@ -319,4 +321,15 @@ test('the answer instructions ask for each penalty range and for every option, w
   assert.match(source, /every option the excerpt lists for them/);
   assert.match(source, /a way to avoid the consequence \(for example paying the debt to stop an eviction\)/);
   assert.match(source, /a fraction of 15 days counting as a full month/);
+});
+
+test('an answer call that writes nothing for 30 s is cancelled and asked again at once, and the new call streams the answer', async () => {
+  // Bateria de 30/11/2026: com o Google lento, as chamadas ficavam 90 s caladas até o tempo esgotar.
+  const s = server({ silentFires: true, models: { 'gemini-3.1-flash-lite': [{ delay: 60_000, data: {} }, { stream: ['{"summary":"Ok"}'], data: {} }], 'gemini-3.5-flash': 429 } });
+  const lines = await streamLines(await s.raw(answerRequest));
+  assert.deepEqual(lines.map(l => l.t), ['d', 'done']);
+  assert.equal(lines[1].fallback, false, 'the answer still comes from the light model');
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(s.aborted(), ['gemini-3.1-flash-lite'], 'the silent call was cancelled');
+  assert.deepEqual(s.pauses(), [], 'no pause before asking again');
 });

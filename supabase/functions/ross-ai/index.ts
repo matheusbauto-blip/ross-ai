@@ -57,6 +57,10 @@ const rateLimitedUntil = new Map<string, number>();
    30/11 o Google recusava por alguns segundos e voltava logo; antes o servidor desistia em 5 a 10 s. A preparação
    tem pouco tempo porque o app só espera 8 s por ela. */
 const RETRY_PAUSES_MS = [1_000, 2_000, 4_000, 8_000];
+/* Resposta em partes: uma chamada que não escreveu nada em 30 s é cancelada e refeita na hora, se ainda houver 20 s.
+   Em 30/11 o leve às vezes ficou 90 s calado até o tempo esgotar; o normal é começar a escrever em 1 a 15 s. */
+const FIRST_TEXT_MS = 30_000;
+const MIN_FOR_REDO_MS = 20_000;
 const BUDGET = {
   prepare: { perCallMs: 15_000, totalMs: 25_000, hedgeAfterMs: 5_000, minRemainingMs: 15_000, retryForMs: 6_000 },
   // O modelo leve costuma começar a escrever em 1 a 9 s; sem texto em 12 s, o reserva começa junto.
@@ -345,20 +349,32 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
       if (remaining < 3_000 || controllers[index].signal.aborted) break;
       const started = Date.now();
       startedAt[index] = started;
+      // Cada tentativa tem o seu cancelamento: o do modelo (outro venceu) ou o desta chamada (ficou calada).
+      const call = new AbortController(), cancel = () => call.abort();
+      controllers[index].signal.addEventListener("abort", cancel, { once: true });
+      let silent = false;
+      const watch = onText ? setTimeout(() => { if (committed === -1) { silent = true; call.abort(); } }, FIRST_TEXT_MS) : null;
       try {
-        const result = await generateGemini({ apiKey, model, timeoutMs: Math.min(budget.perCallMs, remaining), signal: controllers[index].signal, ...options, ...textFor(index) });
+        const result = await generateGemini({ apiKey, model, timeoutMs: Math.min(budget.perCallMs, remaining), signal: call.signal, ...options, ...textFor(index) });
         console.warn("gemini", model, "ok", Date.now() - started);
         return model !== preferred ? { ...result, fallback: true } : result;
       } catch (e) {
         last = e;
         // Só status e tempo; uma chamada cancelada porque outro modelo venceu aparece como "superado".
-        console.warn("gemini", model, controllers[index].signal.aborted ? "superado" : e instanceof GeminiError ? e.status : "erro", Date.now() - started);
+        console.warn("gemini", model, controllers[index].signal.aborted ? "superado" : silent ? "calado" : e instanceof GeminiError ? e.status : "erro", Date.now() - started);
+        if (silent && !controllers[index].signal.aborted && committed === -1) {
+          if (deadline - Date.now() < MIN_FOR_REDO_MS) throw new GeminiError(504);
+          continue;
+        }
         if (e instanceof GeminiError && e.status === 429) { rateLimitedUntil.set(model, Date.now() + RATE_LIMIT_COOLDOWN_MS); throw e; }
         if (committed === index || !(e instanceof GeminiError) || !TRANSIENT_STATUS.has(e.status) || e.status === 504) throw e;
         startBackup();
         const pause = RETRY_PAUSES_MS[attempt];
         if (pause === undefined || Date.now() + pause - begun > budget.retryForMs || deadline - Date.now() - pause < 3_000) throw e;
         await new Promise((resolve) => setTimeout(resolve, pause));
+      } finally {
+        if (watch) clearTimeout(watch);
+        controllers[index].signal.removeEventListener("abort", cancel);
       }
     }
     throw last ?? new GeminiError(504);
