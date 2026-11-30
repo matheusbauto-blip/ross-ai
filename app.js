@@ -1270,6 +1270,11 @@
       laws: ['l12527'],
       terms: 'pedido de acesso à informação acesso imediato prazo não superior a vinte dias prorrogado por mais dez dias mediante justificativa expressa',
       focus: { l12527: [/em prazo nao superior a 20 \(vinte\) dias/, /podera ser prorrogado por mais 10 \(dez\) dias/] } },
+    // Juizado Especial Cível: até 20 salários mínimos sem advogado, teto de 40. O criminal e o federal são outros assuntos.
+    { id: 'juizado', test: (q) => /\bjuizados? especia\w*|\bpequenas causas\b/.test(q) && !/\b(?:criminal|crime|federal|inss|fazenda publica)\b/.test(q),
+      laws: ['l9099'],
+      terms: 'juizado especial cível causas de valor até vinte salários mínimos partes comparecerão pessoalmente assistência obrigatória valor não exceda a quarenta vezes o salário mínimo',
+      focus: { l9099: [/nas causas de valor ate vinte salarios minimos, as partes comparecerao pessoalmente/, /as causas cujo valor nao exceda a quarenta vezes o salario minimo/] } },
     { id: 'maus-tratos-animais', test: (q) => /\b(?:maus[ -]tratos?|maltrat\w*|crueldade|abandon\w*|envenen\w*)\b/.test(q) && /\b(?:animal|animais|cachorr\w*|cao|caes|gat[oa]s?|cavalos?|bichos?|pets?)\b/.test(q),
       laws: ['l9605'],
       terms: 'praticar ato de abuso maus-tratos ferir ou mutilar animais silvestres domésticos ou domesticados cão ou gato reclusão de dois a cinco anos multa e proibição da guarda',
