@@ -276,3 +276,11 @@ test('the search preparation reports its model and token use, for the cost estim
   assert.equal(body.model, 'gemini-3.1-flash-lite');
   assert.match(source, /fallback: response\.fallback === true, model: response\.model, usage: response\.usage \};/, 'the usage reported by the model goes back with the terms');
 });
+
+test('the answer instructions require a citation, mention crimes and keep "can they do this?" questions out of the limit kind', () => {
+  // Bateria de 30/11/2026: respostas certas sem trecho citado, a cobrança vexatória sem dizer que é crime e o carro
+  // financiado respondido como "limite".
+  assert.match(source, /cite at least one excerpt in \\"sources\\"/);
+  assert.match(source, /makes the conduct a crime or sets a penalty/);
+  assert.match(source, /use kind \\"limit\\" only when the person asks you to decide their own case/);
+});

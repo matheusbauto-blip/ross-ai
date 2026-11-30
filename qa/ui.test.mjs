@@ -1255,6 +1255,15 @@ test('routes for internship, family home, maternity pay, daycare, voting, public
   assert.ok(!texts.some(x => /Art\. 147-C \|/.test(x)), 'the organised-crime threat is left out');
 });
 
+test('a small-claims question sends both the 20-minimum-wage rule for going without a lawyer and the 40-minimum-wage ceiling', async t => {
+  // Bateria de 30/11/2026: sem o art. 3º, a resposta não trazia o teto de 40 salários mínimos.
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('Posso entrar com um processo no Juizado Especial sem advogado?');
+  const texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 9 \|[\s\S]*vinte salários mínimos/.test(x)));
+  assert.ok(texts.some(x => /Art\. 3 \|[\s\S]*quarenta vezes o salário mínimo/.test(x)));
+});
+
 test('a retirement question looks up the 2019 reform and never sends the superseded retirement rules', async t => {
   const { api, searches, answers } = routeApp(t);
   await api.submitMessage('Quanto tempo de contribuição preciso para me aposentar pelo INSS?');
