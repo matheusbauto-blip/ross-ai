@@ -15,13 +15,15 @@
      node qa/avaliar-respostas.mjs --de 13 --limite 12
      node qa/avaliar-respostas.mjs --ids transito-celular,penal-prisao-por-divida
      node qa/avaliar-respostas.mjs --area Trabalho
-   Resultado: tabela no terminal e arquivo em qa/resultados/avaliacao-AAAA-MM-DD-HHMM.json (respostas completas). */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+     node qa/avaliar-respostas.mjs --parte 2/4 --minimo 70   (rodízio: perguntas 2, 6, 10…; sai com erro se piorar)
+   Resultado: tabela no terminal e arquivo em qa/resultados/avaliacao-AAAA-MM-DD-HHMM.json (respostas completas, tokens e
+   custo estimado). A bateria automática (.github/workflows/avaliacao.yml) roda uma parte por noite no GitHub. */
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { grade, costBRL } from './avaliacao-gabarito.mjs';
+import { grade, costBRL, selectPart, verdict } from './avaliacao-gabarito.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (file) => readFileSync(new URL(file, root), 'utf8');
@@ -33,7 +35,8 @@ const { parseHTML } = await import(pathToFileURL(domModule));
 
 const bank = JSON.parse(read('qa/perguntas-avaliacao.json')).perguntas;
 let selected = bank;
-if (opt('--ids')) { const ids = opt('--ids').split(','); selected = bank.filter((q) => ids.includes(q.id)); }
+if (opt('--ids')) { const ids = opt('--ids').split(',').map((id) => id.trim()); selected = bank.filter((q) => ids.includes(q.id)); }
+else if (opt('--parte')) { try { selected = selectPart(bank, opt('--parte')); } catch (e) { console.error(e.message); process.exit(1); } }
 else if (opt('--area')) selected = bank.filter((q) => q.area.toLowerCase() === opt('--area').toLowerCase());
 else { const from = Math.max(1, Number(opt('--de')) || 1); selected = bank.slice(from - 1, from - 1 + (Number(opt('--limite')) || 12)); }
 if (!selected.length) { console.error('Nenhuma pergunta selecionada.'); process.exit(1); }
@@ -129,3 +132,19 @@ const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, (c) => (c 
 const file = resolve(dir, 'avaliacao-' + stamp + '.json');
 writeFileSync(file, JSON.stringify({ quando: new Date().toISOString(), resultados: results }, null, 1) + '\n');
 console.log('Detalhes: ' + file);
+
+/* Bateria automática (--minimo): resumo na página da execução do GitHub e código de saída 1 quando algo piorou. */
+const minimum = opt('--minimo') ? Number(opt('--minimo')) / 100 : null;
+const check = verdict(results, minimum ?? 0);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const cell = (text) => String(text || '').replace(/\|/g, '/').replace(/\n/g, ' ');
+  const rows = results.filter((r) => r.nota !== 'certo').map((r) => `| ${r.id} | ${r.nota} | ${cell(r.erro || (r.faltouPonto || []).concat((r.afirmouIndevido || []).map((x) => 'afirmou: ' + x)).join('; ') || (r.tipo ? 'tipo ' + r.tipo : ''))} |`);
+  const money = priced.length ? `\n\nCusto estimado no plano pago: R$ ${(priced.reduce((n, r) => n + r.custoReais, 0) / priced.length).toFixed(3).replace('.', ',')} por pergunta.` : '';
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+    `## Avaliação das respostas: ${count('certo')} certas de ${results.length}`,
+    `${count('incompleto')} incompletas, ${count('errado')} erradas, ${count('erro')} sem resposta.${money}`,
+    check.ok ? '' : '\n**Atenção:** ' + check.problems.join('; ') + '.',
+    rows.length ? '\n| Pergunta | Nota | O que faltou |\n|---|---|---|\n' + rows.join('\n') : '',
+  ].join('\n') + '\n');
+}
+if (minimum !== null && !check.ok) { console.log('\nAtenção: ' + check.problems.join('; ') + '.'); process.exit(1); }

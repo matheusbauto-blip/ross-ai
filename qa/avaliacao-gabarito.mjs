@@ -25,6 +25,27 @@ export function costBRL(calls, usdBrl = Number(process.env.ROSS_USD_BRL) || 5.8)
   return { reais: total, completo: known };
 }
 
+/* Rodízio da bateria automática: a parte i de n (0 ≤ i < n) pega as perguntas i, i+n, i+2n…, o que mistura as áreas e
+   cabe no limite diário de chamadas por conexão. Em n noites o banco inteiro passa. */
+export function selectPart(bank, spec) {
+  const m = /^(\d+)\/(\d+)$/.exec(String(spec || ''));
+  if (!m || Number(m[2]) < 1 || Number(m[1]) >= Number(m[2])) throw new Error('Use --parte i/n, com 0 ≤ i < n (ex.: --parte 2/4).');
+  return bank.filter((q, index) => index % Number(m[2]) === Number(m[1]));
+}
+
+/* Veredito da bateria automática: falha (e o GitHub avisa por e-mail) quando há resposta errada, quando menos da metade
+   das perguntas teve resposta da IA (servidor ou Google fora do ar) ou quando as certas ficam abaixo do mínimo. */
+export function verdict(results, minimum = 0.7) {
+  const graded = results.filter((r) => r.nota !== 'erro');
+  const right = graded.filter((r) => r.nota === 'certo').length;
+  const wrong = results.filter((r) => r.nota === 'errado').map((r) => r.id);
+  const problems = [];
+  if (wrong.length) problems.push('respostas erradas: ' + wrong.join(', '));
+  if (results.length && graded.length < results.length / 2) problems.push(`só ${graded.length} de ${results.length} perguntas tiveram resposta da IA`);
+  if (graded.length && right / graded.length < minimum) problems.push(`${right} de ${graded.length} certas, abaixo de ${Math.round(minimum * 100)}%`);
+  return { ok: problems.length === 0, problems, right, graded: graded.length };
+}
+
 // Resposta sem IA: o app mostra só os trechos de lei achados por busca de palavras (aviso "oficial.noAIWarn").
 const NO_AI = /busca de palavras no texto oficial|word search in the official text/;
 export function grade(question, message, seconds) {

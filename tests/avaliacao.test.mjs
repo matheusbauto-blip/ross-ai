@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { grade, artKey, costBRL } from '../qa/avaliacao-gabarito.mjs';
+import { grade, artKey, costBRL, selectPart, verdict } from '../qa/avaliacao-gabarito.mjs';
 
 const bank = JSON.parse(readFileSync(new URL('../qa/perguntas-avaliacao.json', import.meta.url), 'utf8')).perguntas;
 const catalog = JSON.parse(readFileSync(new URL('../data/catalog.json', import.meta.url), 'utf8'));
@@ -111,4 +111,20 @@ test('the estimated cost counts thinking as output and prices each model by its 
   const strong = costBRL([{ model: 'gemini-3.5-flash-001', input: 1_000_000, output: 0, thoughts: 0 }], 1);
   assert.equal(strong.reais, 1.5, 'a model version is priced by its family');
   assert.equal(costBRL([{ model: 'outro-modelo', input: 10, output: 10 }], 5.8).completo, false, 'an unknown model is flagged, not priced as zero');
+});
+
+test('the nightly rotation covers the whole bank once in n nights, mixing areas, and rejects a bad part', () => {
+  const parts = [0, 1, 2, 3].map(i => selectPart(bank, i + '/4'));
+  assert.deepEqual(parts.flat().map(q => q.id).sort(), bank.map(q => q.id).sort());
+  assert.ok(parts.every(part => part.length <= Math.ceil(bank.length / 4)), 'each night fits the daily limit');
+  assert.ok(new Set(parts[0].map(q => q.area)).size > 5, 'a night mixes several areas');
+  assert.throws(() => selectPart(bank, '4/4')); assert.throws(() => selectPart(bank, 'x'));
+});
+
+test('the nightly run fails on a wrong answer, on a service outage or below the minimum, and passes otherwise', () => {
+  const r = (nota, id = nota) => ({ id, nota });
+  assert.equal(verdict([r('certo'), r('certo'), r('incompleto'), r('erro')], 0.6).ok, true, 'one no-AI answer is not an outage');
+  assert.match(verdict([r('certo'), r('errado', 'x')], 0.5).problems.join(), /erradas: x/);
+  assert.match(verdict([r('erro'), r('erro'), r('certo')], 0).problems.join(), /só 1 de 3/);
+  assert.match(verdict([r('certo'), r('incompleto'), r('incompleto')], 0.7).problems.join(), /1 de 3 certas/);
 });
