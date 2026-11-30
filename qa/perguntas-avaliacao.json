@@ -1423,7 +1423,7 @@
    "pontos": [
     [
      "não depende da concordância do outro",
-     "nao (depende|precisa|exige)\\w*.{0,60}(concord|aceit|consentimento|autoriza|acordo)|nao pode impedir|(mesmo|ainda) (que|sem) (ele|o outro|o conjuge|seu marido).{0,40}(aceit|concord)|basta (a sua vontade|que um|a vontade)"
+     "nao (depende|precisa|exige)\\w*.{0,60}(concord|aceit|consentimento|autoriza|acordo)|nao pode impedir|(mesmo|ainda) (que|se|sem) .{0,40}(aceit|concord)|basta (a sua vontade|que um|a vontade)|obrigu\\w* .{0,40}(permanecer|continuar|ficar) casad"
     ],
     [
      "sem acordo, na Justiça; com acordo, pode ser em cartório",

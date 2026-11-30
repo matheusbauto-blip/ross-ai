@@ -66,6 +66,16 @@ test('a forbidden statement or a wrong kind of answer is wrong, and the quoted l
   assert.equal(grade(question, { status: 'error', error: 'limite' }, 1).nota, 'erro');
 });
 
+test('an answer with no AI, only the law excerpts found by word search, is an error even when the excerpts hold every point', () => {
+  const accident = bank.find(q => q.id === 'trabalho-acidente-estabilidade');
+  const noAI = { status: 'done', answer: { kind: 'answer', summary: 'A explicação por IA não está disponível neste momento.',
+    sourcesSay: [{ title: 'Lei 8.213 · Art. 118', text: 'O segurado que sofreu acidente do trabalho tem garantida, pelo prazo mínimo de doze meses, a manutenção do seu contrato de trabalho' }],
+    sources: [{ lawId: 'l8213', name: 'Lei nº 8.213', article: 'Art. 118' }],
+    warnings: ['Trechos selecionados por busca de palavras no texto oficial. Leia o artigo completo no link antes de concluir.'] } };
+  const r = grade(accident, noAI, 99);
+  assert.equal(r.nota, 'erro'); assert.match(r.erro, /sem IA/);
+});
+
 import { repairArticle } from '../scripts/repair-struck-headers.mjs';
 test('articles whose current wording follows the struck old one are in force (Constitution arts. 6 and 201, Maria da Penha art. 12-C)', () => {
   const read = file => JSON.parse(readFileSync(new URL('../data/' + file, import.meta.url), 'utf8'));

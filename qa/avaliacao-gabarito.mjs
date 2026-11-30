@@ -11,9 +11,14 @@ export function answerText(a) {
   return [a.summary, ...(a.sourcesSay || []).map((s) => s.title + ' ' + s.text), ...(a.depends || []), ...(a.nextSteps || []),
     ...(a.questions || []), ...(a.warnings || []), a.limitNotice ? a.limitNotice.text + ' ' + (a.limitNotice.referrals || []).join(' ') : ''].join('\n');
 }
+// Resposta sem IA: o app mostra só os trechos de lei achados por busca de palavras (aviso "oficial.noAIWarn").
+const NO_AI = /busca de palavras no texto oficial|word search in the official text/;
 export function grade(question, message, seconds) {
   if (message.status !== 'done') return { id: question.id, nota: 'erro', erro: message.error || 'sem resposta', segundos: seconds };
-  const a = message.answer, text = norm(answerText(a));
+  const a = message.answer;
+  // Os trechos de lei mostrados não são resposta: contariam pontos que a IA não escreveu.
+  if ((a.warnings || []).some((w) => NO_AI.test(norm(w)))) return { id: question.id, area: question.area, nota: 'erro', erro: 'sem IA: o modelo não respondeu e o app mostrou só os trechos de lei', segundos: seconds, resumo: a.summary };
+  const text = norm(answerText(a));
   const cited = (a.sources || []).map((s) => ({ lawId: s.lawId, name: norm(s.name), digits: norm(s.name).replace(/\./g, ''), art: artKey(s.article) }));
   const sameLaw = (c, lei) => c.lawId === lei || (lawNumber[lei] && new RegExp('(^|\\D)' + lawNumber[lei] + '(\\D|$)').test(c.digits));
   const expected = question.artigos.map((e) => ({ e, ok: cited.some((c) => e.lei ? sameLaw(c, e.lei) && c.art === artKey(e.art) : new RegExp(e.nome).test(c.name)) }));
