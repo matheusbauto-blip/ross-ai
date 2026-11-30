@@ -6,7 +6,7 @@
    O modelo não aprende com estas perguntas: o que melhora o app são as correções feitas a partir das falhas (regras de
    busca, acervo, instruções), e cada falha corrigida vira um teste automático.
 
-   Cada pergunta gasta de 2 a 3 das chamadas diárias de IA por conexão (ROSS_IP_DAILY_LIMIT, padrão 40). Ao atingir o
+   Cada pergunta gasta 1 ou 2 das chamadas diárias de IA por conexão (1 quando cai numa rota por assunto) (ROSS_IP_DAILY_LIMIT, padrão 40). Ao atingir o
    limite, a avaliação para e diz onde retomar.
 
    Uso:
@@ -91,7 +91,7 @@ function loadApp() {
 const api = loadApp();
 const rateLimited = api.t('errors.rate_limited');
 const results = [];
-console.log(`Avaliando ${selected.length} pergunta(s). Cada uma gasta de 2 a 3 chamadas diárias de IA.\n`);
+console.log(`Avaliando ${selected.length} pergunta(s). Cada uma gasta 1 ou 2 chamadas diárias de IA.\n`);
 for (const question of selected) {
   api.go('home');
   usageLog = []; usageReads = [];
