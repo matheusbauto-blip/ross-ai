@@ -58,7 +58,9 @@ const rateLimitedUntil = new Map<string, number>();
    tem pouco tempo porque o app só espera 8 s por ela. */
 const RETRY_PAUSES_MS = [1_000, 2_000, 4_000, 8_000];
 /* Resposta em partes: uma chamada que não escreveu nada em 30 s é cancelada e refeita na hora, se ainda houver 20 s.
-   Em 30/11 o leve às vezes ficou 90 s calado até o tempo esgotar; o normal é começar a escrever em 1 a 15 s. */
+   Em 30/11 o leve às vezes ficou 90 s calado até o tempo esgotar; o normal é começar a escrever em 1 a 15 s. A chamada
+   refeita ganha de novo a janela de retryForMs e as pausas: no teste ao vivo de 03/12 ela levou um 503 aos 31 s e o
+   servidor desistiu com 75 s de prazo sobrando. */
 const FIRST_TEXT_MS = 30_000;
 const MIN_FOR_REDO_MS = 20_000;
 const BUDGET = {
@@ -344,7 +346,9 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
   async function attemptModel(index: number) {
     const model = list[index]; let last: unknown = null;
     if (index === repeatIndex && limited(model)) throw new GeminiError(429);
-    for (let attempt = 0; attempt <= RETRY_PAUSES_MS.length; attempt++) {
+    // Janela e pausas das novas tentativas; recomeçam quando uma chamada calada é refeita. O prazo total vale sempre.
+    let since = begun, retry = 0;
+    for (;;) {
       const remaining = deadline - Date.now();
       if (remaining < 3_000 || controllers[index].signal.aborted) break;
       const started = Date.now();
@@ -364,13 +368,14 @@ async function generate(models: string[], options: GenerateOptions, apiKey: stri
         console.warn("gemini", model, controllers[index].signal.aborted ? "superado" : silent ? "calado" : e instanceof GeminiError ? e.status : "erro", Date.now() - started);
         if (silent && !controllers[index].signal.aborted && committed === -1) {
           if (deadline - Date.now() < MIN_FOR_REDO_MS) throw new GeminiError(504);
+          since = Date.now(); retry = 0;
           continue;
         }
         if (e instanceof GeminiError && e.status === 429) { rateLimitedUntil.set(model, Date.now() + RATE_LIMIT_COOLDOWN_MS); throw e; }
         if (committed === index || !(e instanceof GeminiError) || !TRANSIENT_STATUS.has(e.status) || e.status === 504) throw e;
         startBackup();
-        const pause = RETRY_PAUSES_MS[attempt];
-        if (pause === undefined || Date.now() + pause - begun > budget.retryForMs || deadline - Date.now() - pause < 3_000) throw e;
+        const pause = RETRY_PAUSES_MS[retry++];
+        if (pause === undefined || Date.now() + pause - since > budget.retryForMs || deadline - Date.now() - pause < 3_000) throw e;
         await new Promise((resolve) => setTimeout(resolve, pause));
       } finally {
         if (watch) clearTimeout(watch);

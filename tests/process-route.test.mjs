@@ -12,10 +12,13 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
   let handler, lookups = 0, djenLookups = 0, modelCalls = 0, quotaCalls = 0;
   const modelsCalled = [], aborted = [], thinkingLevels = [], pauses = [];
   const schema = new Proxy(function () {}, { get: () => schema, apply: () => schema });
+  // Relógio do servidor: quando o aviso de chamada calada dispara (silentFires), os 30 s passam de verdade para ele.
+  let clockOffset = 0;
+  class ClockDate extends Date { static now() { return Date.now() + clockOffset; } }
   const env = { SUPABASE_URL: 'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY: 'mock-service-role', ESCAVADOR_API_TOKEN: token, ROSS_PROCESS_SOURCE: processSource, ROSS_MAX_BODY_BYTES: maxBody, GEMINI_API_KEY: models ? 'test-google-key' : '', ROSS_LIBRARY_WRITES_ENABLED: writes ? 'true' : '', ROSS_HEDGE: hedge ? '' : 'off', ROSS_WORKER_LIMIT_MS: workerLimit };
   const context = {
     Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } }, z: schema, // Relógio de teste: pausas correm na hora; o aviso de chamada calada (30 s) só dispara com silentFires.
-    setTimeout: realTimers ? setTimeout : (fn, ms) => { if (ms >= 25_000) return silentFires ? setTimeout(fn, 0) : 0; pauses.push(ms); return setTimeout(fn, 0); }, clearTimeout, AbortController,
+    setTimeout: realTimers ? setTimeout : (fn, ms) => { if (ms >= 25_000) return silentFires ? setTimeout(() => { clockOffset += ms; fn(); }, 0) : 0; pauses.push(ms); return setTimeout(fn, 0); }, clearTimeout, AbortController, Date: ClockDate,
     createClient: () => ({ rpc: async () => { quotaCalls++; return quotaError ? { error: { message: 'simulated quota outage' } } : { data: { allowed: true } }; } }),
     generateGemini: async ({ model, timeoutMs, signal, onText, thinkingLevel }) => {
       modelCalls++;
@@ -332,4 +335,15 @@ test('an answer call that writes nothing for 30 s is cancelled and asked again a
   assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
   assert.deepEqual(s.aborted(), ['gemini-3.1-flash-lite'], 'the silent call was cancelled');
   assert.deepEqual(s.pauses(), [], 'no pause before asking again');
+});
+
+test('a redone silent call that meets an overloaded model gets its own retry window, as in the live test of 03/12', async () => {
+  // Ao vivo: chamada calada refeita aos 30 s, 503 em 0,7 s, e o servidor desistia porque a janela de 30 s contava do início.
+  // Ordem das chamadas ao leve: a calada, a refeita (503), a segunda chamada ao leve (503, já fora da sua janela) e a nova tentativa.
+  const s = server({ silentFires: true, models: { 'gemini-3.1-flash-lite': [{ delay: 60_000, data: {} }, 503, 503, { stream: ['{"summary":"Ok"}'], data: {} }], 'gemini-3.5-flash': 429 } });
+  const lines = await streamLines(await s.raw(answerRequest));
+  assert.deepEqual(lines.map(l => l.t), ['d', 'done'], 'the person gets the answer, not the excerpts-only fallback');
+  assert.equal(lines[1].fallback, false);
+  assert.deepEqual(s.modelsCalled(), ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(s.pauses(), [1_000], 'the redone call waits 1 s and tries again');
 });
