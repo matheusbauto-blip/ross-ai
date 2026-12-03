@@ -111,6 +111,12 @@ test('the estimated cost counts thinking as output and prices each model by its 
   const strong = costBRL([{ model: 'gemini-3.5-flash-001', input: 1_000_000, output: 0, thoughts: 0 }], 1);
   assert.equal(strong.reais, 1.5, 'a model version is priced by its family');
   assert.equal(costBRL([{ model: 'outro-modelo', input: 10, output: 10 }], 5.8).completo, false, 'an unknown model is flagged, not priced as zero');
+  // O Google responde ao gemini-3.5-flash como gemini-3.6-flash: US$ 1,50 de entrada e US$ 7,50 de saída por milhão.
+  const newer = costBRL([{ model: 'gemini-3.6-flash', input: 1_000_000, output: 500_000, thoughts: 500_000 }], 1);
+  assert.equal(newer.reais, 9); assert.equal(newer.completo, true);
+  const newLite = costBRL([{ model: 'gemini-3.6-flash-lite', input: 10, output: 10 }, { model: 'gemini-3.1-flash-lite', input: 10, output: 10 }], 5.8);
+  assert.equal(newLite.completo, false, 'a lite version never takes the full model price');
+  assert.deepEqual(newLite.semPreco, ['gemini-3.6-flash-lite'], 'the report can name what had no price');
 });
 
 test('the nightly rotation covers the whole bank once in n nights, mixing areas, and rejects a bad part', () => {

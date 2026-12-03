@@ -102,7 +102,7 @@ for (const question of selected) {
   const message = conv.messages[conv.messages.length - 1];
   const result = grade(question, message, Math.round((Date.now() - started) / 1000));
   const cost = costBRL(usageLog);
-  results.push({ ...result, chamadas: usageLog, custoReais: usageLog.length ? cost.reais : null, pergunta: question.pergunta, gabarito: question.gabarito, resposta: message.answer || null });
+  results.push({ ...result, chamadas: usageLog, custoReais: usageLog.length ? cost.reais : null, semPreco: cost.semPreco, pergunta: question.pergunta, gabarito: question.gabarito, resposta: message.answer || null });
   const mark = { certo: '✅', incompleto: '⚠️ ', errado: '❌', erro: '⛔' }[result.nota];
   const money = usageLog.length ? ', R$ ' + cost.reais.toFixed(3).replace('.', ',') + (cost.completo ? '' : '+') : '';
   console.log(`${mark} ${question.id} (${result.segundos}s${result.pontos !== undefined ? ', ' + result.pontos + '% dos pontos' : ''}${money})${result.modeloAlternativo ? ' [modelo alternativo]' : ''}`);
@@ -119,12 +119,15 @@ for (const question of selected) {
 const count = (nota) => results.filter((r) => r.nota === nota).length;
 console.log(`\nResultado: ${count('certo')} certas, ${count('incompleto')} incompletas, ${count('errado')} erradas, ${count('erro')} sem resposta (de ${results.length}).`);
 const priced = results.filter((r) => r.custoReais !== null && r.custoReais !== undefined);
+// Modelo sem preço de referência: o total sai menor que o real, e o relatório diz qual faltou em vez de mostrar só o número.
+const unpriced = [...new Set(results.flatMap((r) => r.semPreco || []))];
+const unpricedNote = unpriced.length ? ` Sem preço de referência para ${unpriced.join(', ')}: o custo real é maior (atualize PRICES em qa/avaliacao-gabarito.mjs).` : '';
 if (priced.length) {
   const calls = priced.flatMap((r) => r.chamadas);
   const sum = (key) => calls.reduce((n, c) => n + (c[key] || 0), 0);
   const total = priced.reduce((n, r) => n + r.custoReais, 0);
   console.log(`Tokens por pergunta (média de ${priced.length}): entrada ${Math.round(sum('input') / priced.length)}, saída ${Math.round(sum('output') / priced.length)}, raciocínio ${Math.round(sum('thoughts') / priced.length)}.`);
-  console.log(`Custo estimado no plano pago: R$ ${(total / priced.length).toFixed(3).replace('.', ',')} por pergunta (R$ ${total.toFixed(2).replace('.', ',')} no total). Preços de referência; não inclui chamadas canceladas pelo modelo de reserva.`);
+  console.log(`Custo estimado no plano pago: R$ ${(total / priced.length).toFixed(3).replace('.', ',')} por pergunta (R$ ${total.toFixed(2).replace('.', ',')} no total). Preços de referência; não inclui chamadas canceladas pelo modelo de reserva.${unpricedNote}`);
 }
 const dir = fileURLToPath(new URL('qa/resultados/', root));
 mkdirSync(dir, { recursive: true });
@@ -139,7 +142,7 @@ const check = verdict(results, minimum ?? 0);
 if (process.env.GITHUB_STEP_SUMMARY) {
   const cell = (text) => String(text || '').replace(/\|/g, '/').replace(/\n/g, ' ');
   const rows = results.filter((r) => r.nota !== 'certo').map((r) => `| ${r.id} | ${r.nota} | ${cell(r.erro || (r.faltouPonto || []).concat((r.afirmouIndevido || []).map((x) => 'afirmou: ' + x)).join('; ') || (r.tipo ? 'tipo ' + r.tipo : ''))} |`);
-  const money = priced.length ? `\n\nCusto estimado no plano pago: R$ ${(priced.reduce((n, r) => n + r.custoReais, 0) / priced.length).toFixed(3).replace('.', ',')} por pergunta.` : '';
+  const money = priced.length ? `\n\nCusto estimado no plano pago: R$ ${(priced.reduce((n, r) => n + r.custoReais, 0) / priced.length).toFixed(3).replace('.', ',')} por pergunta.${unpricedNote}` : '';
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
     `## Avaliação das respostas: ${count('certo')} certas de ${results.length}`,
     `${count('incompleto')} incompletas, ${count('errado')} erradas, ${count('erro')} sem resposta.${money}`,

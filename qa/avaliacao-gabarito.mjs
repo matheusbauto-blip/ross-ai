@@ -13,16 +13,19 @@ export function answerText(a) {
 }
 /* Custo estimado das chamadas ao Gemini em reais: preços de referência do plano pago (US$ por milhão de tokens, nov/2026,
    de sites que acompanham preços; confira na página do Google) e câmbio ROSS_USD_BRL (padrão 5,80). O raciocínio
-   interno é cobrado como saída. Nomes mais longos primeiro: "gemini-3.5-flash-lite" não pode cair no preço do 3.5-flash. */
-export const PRICES = [['gemini-3.1-flash-lite', 0.25, 1.5], ['gemini-3.5-flash', 1.5, 9]];
+   interno é cobrado como saída. O Google informa a versão que respondeu, não o nome pedido: desde dez/2026 o
+   gemini-3.5-flash responde como gemini-3.6-flash (preço normal; o Google anuncia metade até 31/12/2026 no Vertex).
+   Uma versão (ex.: gemini-3.5-flash-001) usa o preço da família, mas um "-lite" nunca cai no preço do modelo cheio. */
+export const PRICES = [['gemini-3.1-flash-lite', 0.25, 1.5], ['gemini-3.5-flash', 1.5, 9], ['gemini-3.6-flash', 1.5, 7.5]];
+const priceOf = (model) => PRICES.find(([name]) => model === name || (model.startsWith(name + '-') && !model.slice(name.length + 1).startsWith('lite')));
 export function costBRL(calls, usdBrl = Number(process.env.ROSS_USD_BRL) || 5.8) {
-  let known = true;
+  const missing = new Set();
   const total = calls.reduce((sum, c) => {
-    const price = PRICES.find(([name]) => String(c.model || '').startsWith(name));
-    if (!price) { known = false; return sum; }
+    const price = priceOf(String(c.model || ''));
+    if (!price) { missing.add(String(c.model || 'sem nome')); return sum; }
     return sum + ((c.input || 0) * price[1] + ((c.output || 0) + (c.thoughts || 0)) * price[2]) / 1e6 * usdBrl;
   }, 0);
-  return { reais: total, completo: known };
+  return { reais: total, completo: missing.size === 0, semPreco: [...missing] };
 }
 
 /* Rodízio da bateria automática: a parte i de n (0 ≤ i < n) pega as perguntas i, i+n, i+2n…, o que mistura as áreas e
