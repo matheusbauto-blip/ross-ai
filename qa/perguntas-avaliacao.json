@@ -1929,6 +1929,14 @@
     {
      "lei": "cf88",
      "art": "7"
+    },
+    {
+     "lei": "del5452",
+     "art": "403"
+    },
+    {
+     "lei": "l8069",
+     "art": "67"
     }
    ],
    "pontos": [
@@ -2205,7 +2213,7 @@
    "pontos": [
     [
      "busca e apreensão",
-     "busca e apreens"
+     "busca e apreens|apreens"
     ],
     [
      "mora comprovada por carta",
