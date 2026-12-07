@@ -1,5 +1,5 @@
-# Bateria automática: toda noite faz ao app real (busca, índice e servidor com o Gemini) um quarto das perguntas de
-# qa/perguntas-avaliacao.json e confere com o gabarito. Em 4 noites o banco inteiro passa. A execução falha, e o
+# Bateria automática: toda noite faz ao app real (busca, índice e servidor com o Gemini) um quinto das perguntas de
+# qa/perguntas-avaliacao.json e confere com o gabarito. Em 5 noites o banco inteiro passa. A execução falha, e o
 # GitHub avisa por e-mail, quando há resposta errada, quando menos da metade teve resposta da IA ou quando as certas
 # ficam abaixo de 70%. O resumo aparece na página da execução e os detalhes ficam guardados por 90 dias.
 # Roda de um servidor do GitHub: usa a cota diária daquele endereço, não a de quem usa o site.
@@ -46,8 +46,8 @@ jobs:
           if [ -n "$IDS" ]; then
             node qa/avaliar-respostas.mjs --ids "$IDS" --minimo 70
           else
-            PART=$(( 10#$(date -u +%j) % 4 ))
-            node qa/avaliar-respostas.mjs --parte "$PART/4" --minimo 70
+            PART=$(( 10#$(date -u +%j) % 5 ))
+            node qa/avaliar-respostas.mjs --parte "$PART/5" --minimo 70
           fi
 
       - name: Guardar os resultados
