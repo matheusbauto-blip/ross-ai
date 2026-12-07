@@ -1302,6 +1302,16 @@ test('the penalty line right under a crime description always goes with it, so t
   assert.ok(texts.some(x => /Art\. 157 \|[\s\S]*impossibilidade de resistência:\nPena - reclusão, de 6 \(seis\) a 10 \(dez\) anos/.test(x)));
 });
 
+test('sick leave sends the INSS rules: the company pays the first 15 days, then the benefit, with its waiting period', async t => {
+  // Bateria de 06/12/2026: a busca trouxe só a CLT e o app respondeu que não achou trechos (tipo nosources).
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('Estou afastado por doença há mais de 15 dias. Quem paga o meu salário?');
+  const texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 60 \|[\s\S]*primeiros quinze dias consecutivos ao do afastamento da atividade por motivo de doença, incumbirá à empresa pagar/.test(x)), texts.map(x => x.slice(0, 160)).join(' / '));
+  assert.ok(texts.some(x => /Art\. 59 \|[\s\S]*incapacitado para o seu trabalho[\s\S]*por mais de 15 \(quinze\) dias consecutivos/.test(x)));
+  assert.ok(texts.some(x => /Art\. 25 \|[\s\S]*auxílio-doença e aposentadoria por invalidez: 12 \(doze\) contribuições mensais/.test(x)));
+});
+
 test('a retirement question looks up the 2019 reform and never sends the superseded retirement rules', async t => {
   const { api, searches, answers } = routeApp(t);
   await api.submitMessage('Quanto tempo de contribuição preciso para me aposentar pelo INSS?');
