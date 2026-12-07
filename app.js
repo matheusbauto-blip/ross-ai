@@ -1223,6 +1223,17 @@
       laws: ['l8009'],
       terms: 'imóvel residencial próprio do casal ou da entidade familiar impenhorável não responderá por qualquer tipo de dívida impenhorabilidade oponível salvo se movido',
       focus: { l8009: [/o imovel residencial proprio do casal, ou da entidade familiar, e impenhoravel/, /a impenhorabilidade e oponivel em qualquer processo de execucao/] } },
+    /* Veículo financiado com parcelas atrasadas: a mora se comprova por carta registrada (Decreto-Lei 911, art. 2º, § 2º),
+       o banco pede a busca e apreensão por liminar e, em 5 dias da apreensão, quem pagar toda a dívida pendente recebe o
+       veículo de volta (art. 3º, §§ 1º e 2º). Bateria de 07/12/2026: sem a rota, o trecho do art. 3º ia sem esses
+       parágrafos. A prisão por dívida e o imóvel financiado (outra lei) ficam fora. */
+    { id: 'veiculo-financiado', test: (q) => (/\balienacao fiduciaria\b/.test(q) ||
+        (/\b(?:carros?|motos?|motocicletas?|veiculos?|caminh(?:ao|oes))\b/.test(q) && (/\bbusca e apreensao\b/.test(q) ||
+          (/\bfinanci\w*/.test(q) && /\b(?:atras\w*|parcelas?|prestac\w*|devendo|inadimpl\w*|tom(?:ar|am|em|ou|aram|e)|apreen\w*|levar|levaram|recolher|guinch\w*|perder|perco|retom\w*)\b/.test(q))))) &&
+        !/\b(?:pres[oa]s?|prisao|prender|cadeia|casa|imovel|apartamento)\b/.test(q),
+      laws: ['del911'],
+      terms: 'alienação fiduciária mora busca e apreensão liminar cinco dias integralidade da dívida pendente restituído livre do ônus carta registrada aviso de recebimento',
+      focus: { del911: [/cinco dias apos executada a liminar/, /o devedor fiduciante podera pagar a integralidade da divida pendente/, /a mora decorrera do simples vencimento do prazo para pagamento/] } },
     { id: 'prescricao-divida', test: (q) => /\b(?:divida|debito|cobranc\w*|nome sujo|negativad\w*)\b/.test(q) && /\b(?:prescri\w*|caduc\w*|(?:\d+|cinco|seis|sete|oito|nove|dez) anos(?: atras)?|antiga|velha)\b/.test(q),
       laws: ['l8078', 'l10406'],
       terms: 'prescrição cinco anos dívidas líquidas cobrança cadastros informações negativas período superior a cinco anos proteção ao crédito',

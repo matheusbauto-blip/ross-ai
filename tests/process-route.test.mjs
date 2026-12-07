@@ -326,6 +326,14 @@ test('the answer instructions ask for each penalty range and for every option, w
   assert.match(source, /a fraction of 15 days counting as a full month/);
 });
 
+test('the answer instructions ask for the urgent order, the protections and both parts of a limit the excerpts give, even unasked', () => {
+  // Bateria de 07/12/2026: despejo sem a liminar do art. 59, filho de 15 anos sem a proibição de trabalho noturno,
+  // perigoso ou insalubre e, de novo, caução sem a poupança; os três pontos estavam nos trechos enviados.
+  assert.match(source, /an urgent court order \(liminar\) the excerpt allows in the person's case, with its conditions/);
+  assert.match(source, /the limits and protections the excerpt sets for someone in the person's situation/);
+  assert.match(source, /when one sentence sets a limit and also how or where it must be done, both parts/);
+});
+
 test('an answer call that writes nothing for 30 s is cancelled and asked again at once, and the new call streams the answer', async () => {
   // Bateria de 30/11/2026: com o Google lento, as chamadas ficavam 90 s caladas até o tempo esgotar.
   const s = server({ silentFires: true, models: { 'gemini-3.1-flash-lite': [{ delay: 60_000, data: {} }, { stream: ['{"summary":"Ok"}'], data: {} }], 'gemini-3.5-flash': 429 } });

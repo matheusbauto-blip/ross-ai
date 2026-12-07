@@ -1312,6 +1312,15 @@ test('sick leave sends the INSS rules: the company pays the first 15 days, then 
   assert.ok(texts.some(x => /Art\. 25 \|[\s\S]*auxílio-doença e aposentadoria por invalidez: 12 \(doze\) contribuições mensais/.test(x)));
 });
 
+test('a financed car with late payments sends the 5 days to pay the whole debt and get it back, and how the delay is proven', async t => {
+  // Bateria de 07/12/2026: sem rota, o art. 3º do Decreto-Lei 911 ia só com o caput e os §§ 6º e 11.
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('Atrasei as parcelas do meu carro financiado. O banco pode tomar o carro?');
+  const texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 3 \|[\s\S]*Cinco dias após executada a liminar[\s\S]*poderá pagar a integralidade da dívida pendente/.test(x)), texts.map(x => x.slice(0, 160)).join(' / '));
+  assert.ok(texts.some(x => /Art\. 2 \|[\s\S]*comprovada por carta registrada com aviso de recebimento/.test(x)));
+});
+
 test('a retirement question looks up the 2019 reform and never sends the superseded retirement rules', async t => {
   const { api, searches, answers } = routeApp(t);
   await api.submitMessage('Quanto tempo de contribuição preciso para me aposentar pelo INSS?');
