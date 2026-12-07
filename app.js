@@ -1175,6 +1175,18 @@
       laws: ['l8213', 'del5452'],
       terms: 'acidente do trabalho estabilidade doze meses manutenção do contrato de trabalho cessação do auxílio-doença acidentário',
       focus: { l8213: [/tem garantida, pelo prazo minimo de doze meses, a manutencao do seu contrato de trabalho/] } },
+    /* Afastamento por doença: a empresa paga os 15 primeiros dias e o INSS paga o auxílio a partir do 16º (Lei 8.213,
+       arts. 59 e 60 § 3º), com carência de 12 contribuições (art. 25, I). Bateria de 06/12/2026: sem a rota, a busca
+       trouxe só a CLT e o app disse que não achou trechos. */
+    // Atestado curto sozinho ("não aceitaram meu atestado de 2 dias") é falta justificada, não INSS: fica fora da rota.
+    { id: 'afastamento-doenca', test: (q) => (/\bauxilio[ -](?:doenca|enfermidade)\b|\b(?:auxilio|beneficio) por incapacidade\b/.test(q) ||
+        (/\b(?:afastad[oa]s?|afastamento|afastar|encostad[oa]|licenca medica)\b/.test(q) && /\b(?:doenca|doente|adoeci|saude|medic[oa]s?|atestado|cirurgia|internad[oa]|depressao|inss|perici\w*)\b/.test(q)) ||
+        (/\b(?:doente|doenca|adoeci)\b/.test(q) && /\b(?:quem paga|salario|inss|beneficio)\b/.test(q))) &&
+        !/\b(?:maternidade|gestante|gravidez|gravida|parto|bebe)\b/.test(q),
+      laws: ['l8213'],
+      terms: 'auxílio-doença incapacitado para o trabalho mais de 15 dias consecutivos primeiros quinze dias empresa pagar salário integral décimo sexto dia carência 12 contribuições',
+      focus: { l8213: [/o auxilio-doenca sera devido ao segurado que, havendo cumprido/, /durante os primeiros quinze dias consecutivos ao do afastamento da atividade por motivo de doenca/, /auxilio-doenca e aposentadoria por invalidez: 12 \(doze\) contribuicoes mensais/] },
+      focusLimit: 3 },
     { id: 'rescisao-indireta', test: (q) => /\b(?:humilh\w*|assedi\w*|rescisao indireta|rigor excessivo|xing\w*|grita\w*|ofend\w*)\b/.test(q) && /\b(?:chefe|patrao|patroa|empresa|gerente|supervisor\w*|encarregad\w*|emprego|trabalho|superior)\b/.test(q),
       laws: ['del5452'],
       terms: 'rescisão indireta considerar rescindido o contrato pleitear a devida indenização rigor excessivo ato lesivo da honra e boa fama',
