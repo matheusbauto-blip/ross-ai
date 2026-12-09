@@ -8,18 +8,23 @@ import { libraryReferences } from '../supabase/functions/ross-ai/repository-libr
 
 const source = readFileSync(new URL('../supabase/functions/ross-ai/index.ts', import.meta.url), 'utf8').replace(/^import .*;\s*$/gm, '');
 class MockGeminiError extends Error { constructor(status) { super('google_upstream'); this.status = status; } }
-function server({ token = 'test-provider-value', quotaError = false, processSource = 'escavador', maxBody = '', models = null, writes = false, hedge = false, workerLimit = '', realTimers = false, silentFires = false } = {}) {
-  let handler, lookups = 0, djenLookups = 0, modelCalls = 0, quotaCalls = 0;
+// quotaError: true simula uma recusa da função de uso (erro 400, não é queda); um número simula o banco fora com esse status.
+function server({ token = 'test-provider-value', quotaError = false, processSource = 'escavador', maxBody = '', models = null, writes = false, hedge = false, workerLimit = '', realTimers = false, silentFires = false, ipLimit = '', vaultKey = false } = {}) {
+  let handler, lookups = 0, djenLookups = 0, modelCalls = 0, quotaCalls = 0, keyCalls = 0;
   const modelsCalled = [], aborted = [], thinkingLevels = [], pauses = [];
   const schema = new Proxy(function () {}, { get: () => schema, apply: () => schema });
   // Relógio do servidor: quando o aviso de chamada calada dispara (silentFires), os 30 s passam de verdade para ele.
   let clockOffset = 0;
   class ClockDate extends Date { static now() { return Date.now() + clockOffset; } }
-  const env = { SUPABASE_URL: 'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY: 'mock-service-role', ESCAVADOR_API_TOKEN: token, ROSS_PROCESS_SOURCE: processSource, ROSS_MAX_BODY_BYTES: maxBody, GEMINI_API_KEY: models ? 'test-google-key' : '', ROSS_LIBRARY_WRITES_ENABLED: writes ? 'true' : '', ROSS_HEDGE: hedge ? '' : 'off', ROSS_WORKER_LIMIT_MS: workerLimit };
+  const env = { SUPABASE_URL: 'https://test.invalid', SUPABASE_SERVICE_ROLE_KEY: 'mock-service-role', ESCAVADOR_API_TOKEN: token, ROSS_PROCESS_SOURCE: processSource, ROSS_MAX_BODY_BYTES: maxBody, GEMINI_API_KEY: models && !vaultKey ? 'test-google-key' : '', ...(ipLimit ? { ROSS_IP_DAILY_LIMIT: ipLimit } : {}), ROSS_LIBRARY_WRITES_ENABLED: writes ? 'true' : '', ROSS_HEDGE: hedge ? '' : 'off', ROSS_WORKER_LIMIT_MS: workerLimit };
   const context = {
     Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } }, z: schema, // Relógio de teste: pausas correm na hora; o aviso de chamada calada (30 s) só dispara com silentFires.
     setTimeout: realTimers ? setTimeout : (fn, ms) => { if (ms >= 25_000) return silentFires ? setTimeout(() => { clockOffset += ms; fn(); }, 0) : 0; pauses.push(ms); return setTimeout(fn, 0); }, clearTimeout, AbortController, Date: ClockDate,
-    createClient: () => ({ rpc: async () => { quotaCalls++; return quotaError ? { error: { message: 'simulated quota outage' } } : { data: { allowed: true } }; } }),
+    createClient: () => ({ rpc: async (name) => {
+      if (name === 'ross_ai_google_key') { keyCalls++; return vaultKey ? { data: 'test-vault-key', status: 200 } : { error: { message: 'no key' }, status: 400 }; }
+      quotaCalls++;
+      return quotaError ? { error: { message: 'simulated quota error' }, status: quotaError === true ? 400 : quotaError } : { data: { allowed: true }, status: 200 };
+    } }),
     generateGemini: async ({ model, timeoutMs, signal, onText, thinkingLevel }) => {
       modelCalls++;
       if (!models) throw new Error('process requests must not call the model');
@@ -55,7 +60,7 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
     crypto, TextEncoder, TextDecoder, Response, Request, URL, AbortSignal, ReadableStream, console: { error() {}, warn() {} },
   };
   vm.runInNewContext(stripTypeScriptTypes(source), context);
-  return { rawRequest: request => handler(request), raw: body => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })), request: number => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'process_lookup', number }) })), counts: () => ({ lookups, djenLookups, modelCalls, quotaCalls }), modelsCalled: () => modelsCalled, aborted: () => aborted, thinkingLevels: () => thinkingLevels, pauses: () => pauses };
+  return { rawRequest: request => handler(request), raw: body => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })), request: number => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'process_lookup', number }) })), counts: () => ({ lookups, djenLookups, modelCalls, quotaCalls }), modelsCalled: () => modelsCalled, aborted: () => aborted, thinkingLevels: () => thinkingLevels, pauses: () => pauses, keyCalls: () => keyCalls, advance: ms => { clockOffset += ms; } };
 }
 
 test('the actual process route works independently of Google credentials and never calls the model', async () => {
@@ -90,7 +95,7 @@ test('operator ingress validates its batch and fails closed without an active gr
   assert.equal(paused.counts().quotaCalls,0);
 });
 
-test('a quota outage blocks process provider calls and invalid numbers never spend quota', async () => {
+test('a quota error that is not an outage blocks process provider calls and invalid numbers never spend quota', async () => {
   const s = server({ quotaError: true });
   const invalid = await s.request('00008323620184013202'); assert.equal(invalid.status, 400);
   assert.equal(s.counts().quotaCalls, 0);
@@ -105,13 +110,42 @@ test('without a configured source, the route uses the public DJEN API and needs 
   assert.deepEqual(s.counts(), { lookups: 0, djenLookups: 1, modelCalls: 0, quotaCalls: 1 });
 });
 
-test('a quota outage blocks paid model calls instead of letting them through', async () => {
+test('a quota error that is not an outage (a refused function) blocks paid model calls instead of letting them through', async () => {
   const s = server({ quotaError: true });
   for (const op of ['prepare', 'answer']) {
     const response = await s.raw({ op, question: 'teste', catalog: [], excerpts: [] });
     assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: 'quota_unavailable' });
   }
   assert.equal(s.counts().modelCalls, 0);
+});
+
+test('with the database down, paid calls go on under a provisional limit counted in memory, and the database is tried again only after a minute', async () => {
+  // 09/12/2026: o disco do banco encheu, o Postgres reiniciava sem parar e toda pergunta era recusada por falta do controle de uso.
+  const s = server({ quotaError: 503, ipLimit: '2', models: { 'gemini-3.1-flash-lite': { terms: ['a'], laws: [] } } });
+  const prepare = () => s.raw({ op: 'prepare', question: 'pergunta', catalog: [] });
+  assert.equal((await prepare()).status, 200);
+  assert.equal((await prepare()).status, 200);
+  const third = await prepare();
+  assert.equal(third.status, 429, 'the per-connection limit still applies'); assert.deepEqual(await third.json(), { error: 'rate_limited' });
+  assert.equal(s.counts().quotaCalls, 1, 'after the first failure the database is not asked again for a minute');
+  s.advance(61_000);
+  assert.equal((await prepare()).status, 429);
+  assert.equal(s.counts().quotaCalls, 2, 'after a minute the database is tried again');
+});
+
+test('with the database down, the law collection answers at once that it is unavailable, without asking the database again', async () => {
+  const s = server({ quotaError: 503 });
+  for (let i = 0; i < 2; i++) {
+    const response = await s.raw({ op: 'search', query: 'aluguel atrasado', forAnswer: true });
+    assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: 'corpus_unavailable' });
+  }
+  assert.equal(s.counts().quotaCalls, 1);
+});
+
+test('the Google key kept in the Vault is read once and reused, so a short database outage does not stop answers', async () => {
+  const s = server({ vaultKey: true, models: { 'gemini-3.1-flash-lite': { terms: ['a'], laws: [] } } });
+  for (let i = 0; i < 2; i++) assert.equal((await s.raw({ op: 'prepare', question: 'pergunta', catalog: [] })).status, 200);
+  assert.equal(s.keyCalls(), 1);
 });
 
 test('an oversized body without Content-Length is refused by the bytes actually read, before parsing or quota', async () => {

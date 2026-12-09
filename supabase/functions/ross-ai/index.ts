@@ -153,15 +153,52 @@ async function readBounded(req: Request, max: number) {
   return new TextDecoder().decode(raw);
 }
 
+/* Banco fora do ar (09/12/2026: o disco encheu e o Postgres reiniciava sem parar). Uma chamada ao banco que não responde
+   (sem resposta em DB_TIMEOUT_MS, ou erro 5xx) marca o banco como fora por DB_RETRY_AFTER_MS: nesse intervalo, o controle
+   de uso conta na memória deste servidor, com os mesmos limites por conexão e por dia, e a busca no acervo responde na hora
+   que está indisponível, em vez de cada pedido esperar o mesmo erro. A contagem na memória é por instância e zera quando o
+   servidor reinicia: é uma proteção provisória, só para quando o banco está fora. Um erro que não é de disponibilidade
+   (função recusada, chave errada) continua bloqueando as chamadas pagas. */
+const DB_TIMEOUT_MS = 4_000;
+const DB_RETRY_AFTER_MS = 60_000;
+let dbDownUntil = 0;
+const dbDown = () => Date.now() < dbDownUntil;
+type DbResult = { data?: unknown; error?: { message?: string } | null; status?: number };
+const isOutage = (result: DbResult) => !!result.error && (result.status === 0 || (result.status ?? 0) >= 500);
+function markDbDown(reason: string) {
+  if (!dbDown()) console.error("database unavailable; provisional in-memory limits", reason);
+  dbDownUntil = Date.now() + DB_RETRY_AFTER_MS;
+}
+// Chamada ao banco com prazo: no cliente real, o pedido é cancelado e volta com status 0.
+function dbCall<T>(builder: PromiseLike<T> & { abortSignal?: (signal: AbortSignal) => PromiseLike<T> }) {
+  return typeof builder.abortSignal === "function" ? builder.abortSignal(AbortSignal.timeout(DB_TIMEOUT_MS)) : builder;
+}
+const memoryUsage = new Map<string, number>();
+function memoryBump(ipHash: string, search: boolean) {
+  const day = new Date().toISOString().slice(0, 10);
+  for (const key of memoryUsage.keys()) if (!key.startsWith(day)) memoryUsage.delete(key);
+  const ipKey = day + "|" + ipHash, totalKey = day + "|*";
+  const ip = (memoryUsage.get(ipKey) ?? 0) + 1, total = (memoryUsage.get(totalKey) ?? 0) + 1;
+  if (ip > (search ? IP_LIMIT * 5 : IP_LIMIT) || total > (search ? GLOBAL_LIMIT * 5 : GLOBAL_LIMIT)) return false;
+  memoryUsage.set(ipKey, ip); memoryUsage.set(totalKey, total);
+  return true;
+}
+
+// A chave guardada no Vault fica 10 minutos na memória do servidor: uma queda curta do banco não interrompe as respostas.
+let vaultKey: { value: string; at: number } | null = null;
 async function googleApiKey() {
   const envKey = Deno.env.get("GEMINI_API_KEY") || Deno.env.get("GOOGLE_API_KEY");
   if (envKey) return envKey;
+  if (vaultKey && Date.now() - vaultKey.at < 600_000) return vaultKey.value;
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) return null;
+  if (!url || !key || dbDown()) return vaultKey?.value ?? null;
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  const { data, error } = await sb.rpc("ross_ai_google_key");
-  return !error && typeof data === "string" && data ? data : null;
+  const result: DbResult = await dbCall(sb.rpc("ross_ai_google_key"));
+  if (isOutage(result)) { markDbDown(result.error?.message ?? ""); return vaultKey?.value ?? null; }
+  if (result.error || typeof result.data !== "string" || !result.data) return null;
+  vaultKey = { value: result.data, at: Date.now() };
+  return result.data;
 }
 
 async function checkQuota(req: Request, search = false, strict = false) {
@@ -169,10 +206,15 @@ async function checkQuota(req: Request, search = false, strict = false) {
   if (!url || !key) return { allowed: !strict, unavailable: strict };
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
   const ipHash = await sha256((Deno.env.get("ROSS_SALT") ?? "ross-ai") + "|" + (search ? "search|" : "ai|") + ip);
-  const sb = createClient(url, key, { auth: { persistSession: false } });
-  const { data, error } = await sb.rpc("ross_ai_bump", { p_ip_hash: ipHash, p_ip_limit: search ? IP_LIMIT * 5 : IP_LIMIT, p_global_limit: search ? GLOBAL_LIMIT * 5 : GLOBAL_LIMIT });
-  if (error) { console.error("quota error", error.message); return { allowed: !strict, unavailable: strict }; }
-  return { allowed: !!(data as { allowed?: boolean })?.allowed };
+  if (!dbDown()) {
+    const sb = createClient(url, key, { auth: { persistSession: false } });
+    const result: DbResult = await dbCall(sb.rpc("ross_ai_bump", { p_ip_hash: ipHash, p_ip_limit: search ? IP_LIMIT * 5 : IP_LIMIT, p_global_limit: search ? GLOBAL_LIMIT * 5 : GLOBAL_LIMIT }));
+    if (!result.error) return { allowed: !!(result.data as { allowed?: boolean })?.allowed };
+    console.error("quota error", result.error.message);
+    if (!isOutage(result)) return { allowed: !strict, unavailable: strict };
+    markDbDown(result.error.message ?? "");
+  }
+  return { allowed: memoryBump(ipHash, search), provisional: true };
 }
 
 /* Corpus search does not call the model or require a Google key. Imported
@@ -548,6 +590,7 @@ Deno.serve(async (req: Request) => {
     const readOp = params.get("op");
     if (origin && !ALLOWED_ORIGINS.includes(origin)) return json(403, { error: "origin_not_allowed" }, origin);
     if (readOp !== "repository_read" && readOp !== "corpus_stats") return json(405, { error: "method_not_allowed" }, origin);
+    if (readOp === "corpus_stats" && dbDown()) return json(503, { error: "corpus_unavailable" }, origin);
     try {
       if (readOp === "repository_read" && !(await checkQuota(req, true)).allowed) return json(429, { error: "rate_limited" }, origin);
       return json(200, await corpusOperation(readOp, { id: params.get("id") }), origin);
@@ -617,6 +660,8 @@ Deno.serve(async (req: Request) => {
   if (op === "search" || op === "corpus_stats" || op === "repository_read") {
     try {
       if (op !== "corpus_stats" && !(await checkQuota(req, true)).allowed) return json(429, { error: "rate_limited" }, origin);
+      // Banco fora: o acervo responde na hora que está indisponível, e o app segue com as leis que já leva consigo.
+      if (op !== "repository_read" && dbDown()) return json(503, { error: "corpus_unavailable" }, origin);
       return json(200, await corpusOperation(op, body), origin);
     } catch (e) {
       const code = e && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : "";
