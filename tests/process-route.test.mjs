@@ -11,6 +11,7 @@ class MockGeminiError extends Error { constructor(status) { super('google_upstre
 // quotaError: true simula uma recusa da função de uso (erro 400, não é queda); um número simula o banco fora com esse status.
 function server({ token = 'test-provider-value', quotaError = false, processSource = 'escavador', maxBody = '', models = null, writes = false, hedge = false, workerLimit = '', realTimers = false, silentFires = false, ipLimit = '', vaultKey = false } = {}) {
   let handler, lookups = 0, djenLookups = 0, modelCalls = 0, quotaCalls = 0, keyCalls = 0;
+  const indexedClients = [];
   const modelsCalled = [], aborted = [], thinkingLevels = [], pauses = [];
   const schema = new Proxy(function () {}, { get: () => schema, apply: () => schema });
   // Relógio do servidor: quando o aviso de chamada calada dispara (silentFires), os 30 s passam de verdade para ele.
@@ -53,6 +54,7 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
     lookupDjen: async input => { djenLookups++; assert.equal(input.number, '00008323520184013202'); return { coverage: 'publications', process: { number: input.number }, movements: [] }; },
     processNumber, ProcessError, GeminiError: MockGeminiError, libraryReferences, eligibleForAnswer() {}, repositoryExcerpts: (markdown, query) => query ? [{ article: 'Art. 1º', excerpt: 'Trecho sobre ' + query }] : [],
     readIndexedDocument: async (sb, { path, ref, hash }) => {
+      indexedClients.push(sb);
       if (!/^federal\//.test(path) || ref !== 'c'.repeat(40)) throw new Error('invalid_locator');
       if (hash === 'bad') throw new Error('document_integrity');
       return { doc: { title: 'Lei de teste', repository_path: path, passages: [{ ordinal: 0 }] }, markdown: '## Art. 1º\nTexto.', localCopy: false };
@@ -60,7 +62,7 @@ function server({ token = 'test-provider-value', quotaError = false, processSour
     crypto, TextEncoder, TextDecoder, Response, Request, URL, AbortSignal, ReadableStream, console: { error() {}, warn() {} },
   };
   vm.runInNewContext(stripTypeScriptTypes(source), context);
-  return { rawRequest: request => handler(request), raw: body => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })), request: number => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'process_lookup', number }) })), counts: () => ({ lookups, djenLookups, modelCalls, quotaCalls }), modelsCalled: () => modelsCalled, aborted: () => aborted, thinkingLevels: () => thinkingLevels, pauses: () => pauses, keyCalls: () => keyCalls, advance: ms => { clockOffset += ms; } };
+  return { rawRequest: request => handler(request), raw: body => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify(body) })), request: number => handler(new Request('https://test.invalid', { method: 'POST', headers: { Origin: 'https://matheusbauto-blip.github.io', 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'process_lookup', number }) })), counts: () => ({ lookups, djenLookups, modelCalls, quotaCalls }), modelsCalled: () => modelsCalled, aborted: () => aborted, thinkingLevels: () => thinkingLevels, pauses: () => pauses, keyCalls: () => keyCalls, indexedClients: () => indexedClients, advance: ms => { clockOffset += ms; } };
 }
 
 test('the actual process route works independently of Google credentials and never calls the model', async () => {
@@ -139,7 +141,17 @@ test('with the database down, the law collection answers at once that it is unav
     const response = await s.raw({ op: 'search', query: 'aluguel atrasado', forAnswer: true });
     assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: 'corpus_unavailable' });
   }
+  for (const response of [await s.raw({ op: 'corpus_stats' }), await s.rawRequest(new Request('https://test.invalid?op=corpus_stats', { headers: { Origin: 'https://matheusbauto-blip.github.io' } }))]) {
+    assert.equal(response.status, 503); assert.deepEqual(await response.json(), { error: 'corpus_unavailable' });
+  }
   assert.equal(s.counts().quotaCalls, 1);
+});
+
+test('with the database down, a law from the site index is still read, straight from GitHub without the stored copy', async () => {
+  const s = server({ quotaError: 503 });
+  const response = await s.raw({ op: 'repository_read', path: 'federal/leis-ordinarias/1990/lei-8078-1990-09-11.md', ref: 'c'.repeat(40), hash: 'a'.repeat(16), query: 'defeito' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(s.indexedClients(), [null], 'no database client is handed to the read while the database is down');
 });
 
 test('the Google key kept in the Vault is read once and reused, so a short database outage does not stop answers', async () => {

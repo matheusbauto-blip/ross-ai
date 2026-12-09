@@ -64,6 +64,9 @@ test('an entry of the published static index is read by path on the pinned editi
   assert.equal((await readIndexedDocument(stored.sb, { path, ref: pinned, hash }, { cache: new Map(), fetcher: () => { throw new Error('network must not be used'); } })).localCopy, true);
   await assert.rejects(() => readIndexedDocument(sb, { path, ref: pinned, hash: 'f'.repeat(16) }, { cache: new Map(), fetcher: async () => new Response(raw) }), /document_integrity/);
   await assert.rejects(() => readIndexedDocument(sb, { path, ref: 'b'.repeat(40), hash }, { cache: new Map() }), /invalid_locator/);
+  // Banco fora do ar: sem cliente, o texto vem do GitHub, conferido pelo hash.
+  const offline = await readIndexedDocument(null, { path, ref: pinned, hash }, { cache: new Map(), fetcher: async () => new Response(raw) });
+  assert.equal(offline.localCopy, false); assert.match(offline.markdown, /^## Art\. 1º/);
   await assert.rejects(() => readIndexedDocument(sb, { path: '../secrets.md', ref: pinned, hash }, { cache: new Map() }), /invalid_locator/);
   await assert.rejects(() => readIndexedDocument(sb, { path, ref: pinned, hash: 'zz' }, { cache: new Map() }), /invalid_locator/);
 });

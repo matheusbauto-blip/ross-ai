@@ -37,9 +37,10 @@ const memory=new Map();
 export function createPublicSources(sb,{fetcher=fetch,now=()=>Date.now(),cache=memory}={}){
   async function cached(key,loader,ttl=3600000){
     const hit=cache.get(key);if(hit&&now()-hit.at<ttl)return {...hit,stale:false};
-    const saved=await sb.from('ross_source_cache').select('payload,fetched_at').eq('key',key).maybeSingle();
+    // Sem banco (sb null, banco fora do ar), o cache fica só na memória deste servidor.
+    const saved=sb?await sb.from('ross_source_cache').select('payload,fetched_at').eq('key',key).maybeSingle():{data:null};
     if(saved.data&&now()-Date.parse(saved.data.fetched_at)<ttl){const value={at:Date.parse(saved.data.fetched_at),items:saved.data.payload};cache.set(key,value);return {...value,stale:false};}
-    try{const items=await loader(),value={at:now(),items};if(cache.size>=40)cache.delete(cache.keys().next().value);cache.set(key,value);await sb.from('ross_source_cache').upsert({key,payload:items,fetched_at:new Date(value.at).toISOString()});return {...value,stale:false};}
+    try{const items=await loader(),value={at:now(),items};if(cache.size>=40)cache.delete(cache.keys().next().value);cache.set(key,value);if(sb)await sb.from('ross_source_cache').upsert({key,payload:items,fetched_at:new Date(value.at).toISOString()});return {...value,stale:false};}
     catch(e){if(hit)return {...hit,stale:true};if(saved.data)return {at:Date.parse(saved.data.fetched_at),items:saved.data.payload,stale:true};throw e;}
   }
   async function news(query='',offset=0){

@@ -173,6 +173,12 @@ function markDbDown(reason: string) {
 function dbCall<T>(builder: PromiseLike<T> & { abortSignal?: (signal: AbortSignal) => PromiseLike<T> }) {
   return typeof builder.abortSignal === "function" ? builder.abortSignal(AbortSignal.timeout(DB_TIMEOUT_MS)) : builder;
 }
+// Leitura sem outro teste do banco antes (as contagens do acervo): sem resposta em DB_TIMEOUT_MS, o banco é dado como fora.
+function withDbDeadline<T>(work: Promise<T>) {
+  const signal = AbortSignal.timeout(DB_TIMEOUT_MS);
+  const deadline = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("database_timeout")), { once: true }));
+  return Promise.race([work, deadline]).catch((e) => { if ((e as Error)?.message === "database_timeout") markDbDown("timeout"); throw e; });
+}
 const memoryUsage = new Map<string, number>();
 function memoryBump(ipHash: string, search: boolean) {
   const day = new Date().toISOString().slice(0, 10);
@@ -228,11 +234,14 @@ async function corpusOperation(op: string, body: Record<string, unknown>) {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("corpus_not_configured");
+  // Banco fora: só a leitura pelo índice do site segue (direto do GitHub); o resto responde na hora que está indisponível.
+  const indexedRead = op === "repository_read" && typeof body.path === "string";
+  if (dbDown() && !indexedRead) throw new Error("corpus_unavailable");
   const sb = createClient(url, key, { auth: { persistSession: false } });
-  if (op === "repository_read" && typeof body.path === "string") {
+  if (indexedRead) {
     // Entrada do índice estático publicado no site: caminho, edição fixa e prefixo de hash vêm do índice,
     // nunca de uma URL arbitrária. Com "query", devolve só os artigos pertinentes em vez do texto inteiro.
-    const item = await readIndexedDocument(sb, { path: str(body.path, 300), ref: str(body.ref, 40), hash: str(body.hash, 64) });
+    const item = await readIndexedDocument(dbDown() ? null : sb, { path: str(body.path, 300), ref: str(body.ref, 40), hash: str(body.hash, 64) });
     const { passages: _ignored, ...document } = item.doc as Record<string, unknown>;
     const query = str(body.query, 500).trim();
     if (query) return { document, passages: repositoryExcerpts(item.markdown, query, 3, 2800, true), localCopy: item.localCopy, fetchedAt: new Date().toISOString() };
@@ -266,7 +275,7 @@ async function corpusOperation(op: string, body: Record<string, unknown>) {
   }
   if (op === "corpus_stats") {
     if (statsCache && Date.now() - statsCache.at < 60_000) return statsCache.data;
-    const data = await libraryStats(sb);
+    const data = await withDbDeadline(libraryStats(sb));
     statsCache = { at: Date.now(), data };
     return data;
   }
@@ -590,7 +599,6 @@ Deno.serve(async (req: Request) => {
     const readOp = params.get("op");
     if (origin && !ALLOWED_ORIGINS.includes(origin)) return json(403, { error: "origin_not_allowed" }, origin);
     if (readOp !== "repository_read" && readOp !== "corpus_stats") return json(405, { error: "method_not_allowed" }, origin);
-    if (readOp === "corpus_stats" && dbDown()) return json(503, { error: "corpus_unavailable" }, origin);
     try {
       if (readOp === "repository_read" && !(await checkQuota(req, true)).allowed) return json(429, { error: "rate_limited" }, origin);
       return json(200, await corpusOperation(readOp, { id: params.get("id") }), origin);
@@ -617,7 +625,7 @@ Deno.serve(async (req: Request) => {
     try {
       const url=Deno.env.get("SUPABASE_URL"),key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
       if(!url||!key)return json(503,{error:"knowledge_unavailable"},origin);
-      const sources=createPublicSources(createClient(url,key,{auth:{persistSession:false}}));
+      const sources=createPublicSources(dbDown()?null:createClient(url,key,{auth:{persistSession:false}}));
       const query=str(body.query,500),offset=Math.max(0,Math.min(300,Number(body.offset)||0));
       return json(200,body.kind==="news"?await sources.news(query,offset):await sources.precedents(query,offset),origin);
     } catch {return json(503,{error:"knowledge_unavailable"},origin);}
@@ -660,8 +668,6 @@ Deno.serve(async (req: Request) => {
   if (op === "search" || op === "corpus_stats" || op === "repository_read") {
     try {
       if (op !== "corpus_stats" && !(await checkQuota(req, true)).allowed) return json(429, { error: "rate_limited" }, origin);
-      // Banco fora: o acervo responde na hora que está indisponível, e o app segue com as leis que já leva consigo.
-      if (op !== "repository_read" && dbDown()) return json(503, { error: "corpus_unavailable" }, origin);
       return json(200, await corpusOperation(op, body), origin);
     } catch (e) {
       const code = e && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : "";

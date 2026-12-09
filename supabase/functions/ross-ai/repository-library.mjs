@@ -77,7 +77,8 @@ export async function readIndexedDocument(sb,{path,ref,hash},{fetcher=fetch,cach
   const key=ref+':'+path;
   const documentId=await digestText('ctresb/leis:'+path);
   let raw, localCopy=false;
-  const stored=await sb.from('ross_law_versions').select('markdown,stored_at').eq('document_id',documentId).eq('repository_ref',ref).order('stored_at',{ascending:false}).limit(1).maybeSingle();
+  // Sem banco (sb null, banco fora do ar), a cópia guardada é pulada: o texto vem do GitHub e é conferido pelo hash do índice.
+  const stored=sb?await sb.from('ross_law_versions').select('markdown,stored_at').eq('document_id',documentId).eq('repository_ref',ref).order('stored_at',{ascending:false}).limit(1).maybeSingle():null;
   if(stored && stored.data && typeof stored.data.markdown==='string'){raw=stored.data.markdown;localCopy=true;}
   else if(cache.has(key))raw=cache.get(key).raw;
   else {

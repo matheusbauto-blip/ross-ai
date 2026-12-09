@@ -31,3 +31,9 @@ test('Senado metadata is never presented as an article or a confirmed full text'
   const result=await sources.senado([{type:'lei complementar',number:'142',year:2013}]);
   assert.equal(result[0].content_mode,'metadata');assert.equal(result[0].is_partial,true);assert.equal(result[0].article,'Identificação da norma');
 });
+test('with the database down (no client), news still load and the cache stays in memory',async()=>{
+  let calls=0;
+  const sources=createPublicSources(null,{cache:new Map(),fetcher:async()=>{calls++;return new Response('<rss><channel><item><title>Direitos do consumidor</title><link>https://www.stj.jus.br/n</link><pubDate>Mon, 16 Nov 2026 12:00:00 GMT</pubDate></item></channel></rss>');}});
+  assert.equal((await sources.news('consumidor')).results.length,1);
+  await sources.news('consumidor');assert.equal(calls,1);
+});
