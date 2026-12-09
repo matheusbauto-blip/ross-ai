@@ -334,6 +334,11 @@ test('the answer instructions ask for the urgent order, the protections and both
   assert.match(source, /when one sentence sets a limit and also how or where it must be done, both parts/);
 });
 
+test('the answer instructions ask to cover every excerpt line the app marked as decisive', () => {
+  // Bateria de 08/12/2026: pensão sem o protesto e juizado sem o teto de 40 salários, com os dois no trecho enviado.
+  assert.match(source, /a line that starts with ▶ was marked by the app as decisive for this question \(the mark is not part of the law text\): cover what each marked line says/);
+});
+
 test('an answer call that writes nothing for 30 s is cancelled and asked again at once, and the new call streams the answer', async () => {
   // Bateria de 30/11/2026: com o Google lento, as chamadas ficavam 90 s caladas até o tempo esgotar.
   const s = server({ silentFires: true, models: { 'gemini-3.1-flash-lite': [{ delay: 60_000, data: {} }, { stream: ['{"summary":"Ok"}'], data: {} }], 'gemini-3.5-flash': 429 } });

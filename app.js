@@ -1359,7 +1359,7 @@
       /* A prisão por pensão segue o CPC (1 a 3 meses, art. 528); o prazo de 60 dias da Lei 5.478 (art. 19) foi superado. */
       laws: ['l13105', 'del2848'],
       terms: 'cumprimento de sentença prestação alimentícia intimar pagar débito três dias protestar prisão regime fechado abandono material',
-      focus: { l13105: [/mandara intimar o executado pessoalmente para, em 3 \(tres\) dias, pagar o debito/], del2848: [/deixar, sem justa causa, de prover a subsistencia/] },
+      focus: { l13105: [/mandara intimar o executado pessoalmente para, em 3 \(tres\) dias, pagar o debito/, /o juiz mandara protestar o pronunciamento judicial/, /decretar-lhe-a a prisao pelo prazo de 1 \(um\) a 3 \(tres\) meses/], del2848: [/deixar, sem justa causa, de prover a subsistencia/] },
       exclude: { l5478: ['19'] } },
     { id: 'cnh-pontos', test: (q) => /\b(?:cnh|carteira de motorista|carteira de habilitacao|habilitacao)\b/.test(q) && /\b(?:pontos?|suspen\w*|cassa\w*|perder|perco)\b/.test(q),
       laws: ['l9503'],
@@ -1628,6 +1628,25 @@
       return patterns.some((pattern) => pattern.test(text));
     });
   }
+  /* Linhas que decidem a pergunta: as linhas de foco da rota vão ao modelo marcadas com ▶, e as instruções pedem que a
+     resposta cubra cada uma. Bateria de 08/12/2026: o modelo deixava de fora pontos que estavam no trecho enviado (o
+     protesto da pensão, o teto de 40 salários do juizado), como antes a poupança da caução e a liminar do despejo. Só a
+     cópia enviada ao modelo leva a marca; as fontes mostradas à pessoa continuam com o texto oficial. */
+  const DECISIVE_MARK = '▶ ';
+  function markDecisive(sources, intent) {
+    if (!intent || !intent.focus) return sources;
+    return sources.map((source) => {
+      const patterns = intent.focus[source.lawId] || (source.imported && intent.focus.acervo);
+      if (!patterns || !source.excerpt) return source;
+      let marked = false;
+      const excerpt = source.excerpt.split('\n').map((line) => {
+        if (!patterns.some((pattern) => pattern.test(norm(line).replace(/\s+/g, ' ')))) return line;
+        marked = true;
+        return DECISIVE_MARK + line;
+      }).join('\n');
+      return marked ? Object.assign({}, source, { excerpt: excerpt }) : source;
+    });
+  }
   /* Sem a verificação automática: os trechos que a intenção aponta e os mais bem pontuados pela busca de palavras. */
   // Quantos trechos de uma intenção reconhecida acompanham a seleção (a demissão precisa de mais que o padrão).
   function focusLimit(intent) { return (intent && intent.focusLimit) || 2; }
@@ -1801,7 +1820,8 @@
       sources = withCompanions(sources, loaded);
       onStep(2);
       try {
-        const data = sampleFn ? await askOfficial(context.answerQuestion, sources, conv, attachments, signal, question) : await askOfficialAPI(context.answerQuestion, sources, conv, attachments, signal, question, onPartial);
+        const toModel = markDecisive(sources, intent);
+        const data = sampleFn ? await askOfficial(context.answerQuestion, toModel, conv, attachments, signal, question) : await askOfficialAPI(context.answerQuestion, toModel, conv, attachments, signal, question, onPartial);
         const answer = normalizeOfficial(data, sources, attachments);
         if (relevanceFallback && answer.kind !== 'nosources') answer.notices = (answer.notices || []).concat(t('oficial.relevanceFallback'));
         return withCoverage(answer);
@@ -1836,6 +1856,7 @@
       'You are ROSS AI, a legal information assistant. You explain Brazilian law in plain language. You are not a lawyer and this is not legal advice.',
       'Write in ' + t('langName') + '. Be clear, respectful and not overly formal. Short sentences.',
       'GROUNDING RULES: Answer ONLY from the consulted excerpts below. Bundled excerpts were captured from official sources on ' + fmtDate(state.catalog.generatedAt) + '; imported repository excerpts carry their own edition and validity warnings in nota. Preserve those warnings and do not label repository text current or consolidated. Cite excerpts by their numbers. Do not cite articles, laws, deadlines or court decisions that are not in the excerpts. If the excerpts do not answer the question, say so plainly (kind "nosources") and say what kind of rule or document would be needed. Excerpts marked […] are partial.',
+      'In the excerpts, a line that starts with ▶ was marked by the app as decisive for this question (the mark is not part of the law text): cover what each marked line says and whether it applies to the person\'s case, in the summary or in "sourcesSay", besides anything else the question needs.',
       'Never state that someone will win or lose, that a clause is definitely valid or invalid, or that a lawsuit certainly applies. Say what depends on facts, documents or professional interpretation.',
       'If the question is ambiguous, use kind "clarify" with up to three objective questions. If the person asks for a high-impact personalised assessment, a litigation strategy or a definitive conclusion, use kind "limit", explain the limit briefly and refer them to a lawyer, the Defensoria Pública, a union, Procon or the relevant public service. If the situation seems urgent, use kind "urgent" and tell them to seek help without delay.',
       images.length ? 'The attached image(s) are pages of a document. Identify the clause you explain (reference and short quote), separate what the document says from what the law says, and warn if it is incomplete, unreadable or lacks context. One clause is not the conclusion for the whole case.' : '',

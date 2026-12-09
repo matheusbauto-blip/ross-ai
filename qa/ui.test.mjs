@@ -1264,6 +1264,24 @@ test('a small-claims question sends both the 20-minimum-wage rule for going with
   assert.ok(texts.some(x => /Art\. 3 \|[\s\S]*quarenta vezes o salário mínimo/.test(x)));
 });
 
+test('the lines a subject route points to go to the model marked with ▶, while the sources shown keep the official text', async t => {
+  // Bateria de 08/12/2026: com o trecho certo enviado, o modelo deixou de fora o protesto da pensão e o teto de 40
+  // salários do juizado. A marca diz ao modelo quais linhas decidem a pergunta.
+  const { api, answers } = routeApp(t);
+  await api.submitMessage('Meu ex não paga a pensão do nosso filho há 3 meses. O que posso fazer?');
+  const cpc = sent(answers.at(-1)).find(x => /Art\. 528 \|/.test(x)) || '';
+  assert.match(cpc, /\| ▶ Art\. 528\. No cumprimento de sentença/);
+  assert.match(cpc, /\n▶ § 1º Caso o executado[^\n]*o juiz mandará protestar o pronunciamento judicial/);
+  assert.match(cpc, /\n▶ § 3º Se o executado não pagar[^\n]*prisão pelo prazo de 1 \(um\) a 3 \(três\) meses/);
+  assert.match(cpc, /\n§ 2º Somente a comprovação/, 'a line the route does not point to stays unmarked');
+  const shown = api.state.conversations[0].messages.at(-1).answer.sources;
+  assert.ok(shown.length && shown.every(s => !s.excerpt.includes('▶')), 'the excerpts shown to the person carry no mark');
+  await api.submitMessage('Posso entrar com um processo no Juizado Especial sem advogado?');
+  const texts = sent(answers.at(-1));
+  assert.ok(texts.some(x => /Art\. 9 \| ▶ Art\. 9º Nas causas de valor até vinte salários mínimos/.test(x)), texts.map(x => x.slice(0, 120)).join(' / '));
+  assert.ok(texts.some(x => /\n▶ I - as causas cujo valor não exceda a quarenta vezes o salário mínimo/.test(x)));
+});
+
 test('a survivor-pension question sends the 90-day rule and the dependants; a medicine question sends the SUS pharmaceutical care rules', async t => {
   // Bateria de 30/11/2026: sem as rotas, a resposta omitia o prazo de 90 dias e a "assistência farmacêutica integral".
   const { api, answers } = routeApp(t);
